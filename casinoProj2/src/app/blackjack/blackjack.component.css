@@ -23,6 +23,32 @@
   padding: 1rem clamp(0.75rem, 3vw, 2rem) 2rem;
 }
 
+.title {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.back {
+  padding: 0.35rem 0.9rem;
+  border: 2px solid var(--brass);
+  border-radius: 0.5rem;
+  color: var(--ivory);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.back:hover {
+  background: var(--brass);
+  color: var(--carpet);
+}
+
+.back:focus-visible {
+  outline: 3px solid var(--ivory);
+  outline-offset: 3px;
+}
+
 .topbar {
   display: flex;
   align-items: baseline;

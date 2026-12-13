@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { BlackjackService, CHIPS } from './blackjack.service';
+import { RouterLink } from '@angular/router';
 import {
   Card,
   HandValue,
@@ -12,7 +13,7 @@ import {
 @Component({
   selector: 'app-blackjack',
   standalone: true,
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, RouterLink],
   templateUrl: './blackjack.component.html',
   styleUrl: './blackjack.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

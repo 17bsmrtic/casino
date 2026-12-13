@@ -1,6 +1,9 @@
 <main class="room">
   <header class="topbar">
-    <h1>Blackjack</h1>
+    <div class="title">
+      <a class="back" routerLink="/">All games</a>
+      <h1>Blackjack</h1>
+    </div>
     <p class="bank">
       <strong>{{ game.bankroll() | number }}</strong> chips
     </p>
