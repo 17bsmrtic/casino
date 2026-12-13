@@ -1,0 +1,99 @@
+:host {
+  --carpet: #2b1618;
+  --felt: #14513b;
+  --felt-deep: #0e3a2a;
+  --rail: #3a2418;
+  --brass: #d2a94f;
+  --ivory: #faf6ec;
+  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+
+  display: block;
+  min-height: 100dvh;
+  background: var(--carpet);
+  color: var(--ivory);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.lobby {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 2rem clamp(0.75rem, 3vw, 2rem) 3rem;
+}
+
+.intro h1 {
+  margin: 0;
+  font: 600 clamp(2rem, 6vw, 3rem) var(--serif);
+  color: var(--brass);
+}
+
+.intro p {
+  margin: 0.4rem 0 2rem;
+  font-size: 1.1rem;
+  opacity: 0.85;
+}
+
+.games {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.game {
+  display: grid;
+  gap: 0.35rem;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 1.5rem;
+  border: 10px solid var(--rail);
+  border-radius: 1.25rem;
+  background: radial-gradient(ellipse at 50% 30%, #1b6a4c 0%, var(--felt) 55%, var(--felt-deep) 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(210, 169, 79, 0.5),
+    0 10px 24px rgba(0, 0, 0, 0.4);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    transform 0.15s,
+    box-shadow 0.15s;
+}
+
+.game:hover {
+  transform: translateY(-3px);
+  box-shadow:
+    inset 0 0 0 2px var(--brass),
+    0 14px 28px rgba(0, 0, 0, 0.45);
+}
+
+.game:focus-visible {
+  outline: 3px solid var(--ivory);
+  outline-offset: 4px;
+}
+
+.emblem {
+  font: 400 4rem/1 var(--serif);
+  color: var(--ivory);
+}
+
+.name {
+  font: 600 1.5rem var(--serif);
+  color: var(--brass);
+}
+
+.desc {
+  font-size: 0.95rem;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game {
+    transition: none;
+  }
+
+  .game:hover {
+    transform: none;
+  }
+}

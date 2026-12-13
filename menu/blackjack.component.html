@@ -1,0 +1,109 @@
+<main class="room">
+  <header class="topbar">
+    <div class="title">
+      <a class="back" routerLink="/">All games</a>
+      <h1>Blackjack</h1>
+    </div>
+    <p class="bank">
+      <strong>{{ game.bankroll() | number }}</strong> chips
+    </p>
+  </header>
+
+  <section class="table" aria-label="Blackjack table">
+    <div class="seat">
+      <div class="seat-head">
+        <h2>Dealer</h2>
+        @if (game.dealer().length) {
+          <span class="total">{{ totalLabel(game.dealerVisible(), game.dealerValue()) }}</span>
+        }
+      </div>
+      <div class="hand">
+        @for (card of game.dealer(); track card.id; let i = $index) {
+          @if (game.holeHidden() && i === 1) {
+            <div class="card back" role="img" aria-label="Face-down card"></div>
+          } @else {
+            <div class="card" [class.red]="isRed(card)" role="img" [attr.aria-label]="cardLabel(card)">
+              <span class="corner">{{ card.rank }}<br />{{ card.suit }}</span>
+              <span class="pip">{{ card.suit }}</span>
+            </div>
+          }
+        }
+      </div>
+    </div>
+
+    <svg class="arc" viewBox="0 0 600 130" aria-hidden="true">
+      <defs>
+        <path id="arc-top" d="M 40 108 Q 300 -8 560 108" />
+        <path id="arc-bottom" d="M 100 122 Q 300 40 500 122" />
+      </defs>
+      <text class="arc-main"><textPath href="#arc-top" startOffset="50%" text-anchor="middle">BLACKJACK PAYS 3 TO 2</textPath></text>
+      <text class="arc-sub"><textPath href="#arc-bottom" startOffset="50%" text-anchor="middle">Dealer stands on all 17s</textPath></text>
+    </svg>
+
+    <div class="seat">
+      <div class="hand">
+        @for (card of game.player(); track card.id) {
+          <div class="card" [class.red]="isRed(card)" role="img" [attr.aria-label]="cardLabel(card)">
+            <span class="corner">{{ card.rank }}<br />{{ card.suit }}</span>
+            <span class="pip">{{ card.suit }}</span>
+          </div>
+        }
+      </div>
+      <div class="seat-head">
+        <h2>You</h2>
+        @if (game.player().length) {
+          <span class="total">{{ totalLabel(game.player(), game.playerValue()) }}</span>
+        }
+        @if (game.bet() > 0) {
+          <span class="total bet">Bet {{ game.bet() | number }}</span>
+        }
+      </div>
+    </div>
+  </section>
+
+  <p class="status" [attr.data-outcome]="game.outcome()" aria-live="polite">{{ game.message() }}</p>
+
+  <section class="controls" aria-label="Actions">
+    @switch (game.phase()) {
+      @case ('betting') {
+        @if (game.broke()) {
+          <button type="button" class="btn primary" (click)="game.restart()">Restart with 1,000 chips</button>
+        } @else {
+          <div class="chips">
+            @for (value of chips; track value) {
+              <button
+                type="button"
+                class="chip"
+                [attr.data-value]="value"
+                [disabled]="game.bankroll() < value"
+                [attr.aria-label]="'Add ' + value + ' chip to bet'"
+                (click)="game.addChip(value)"
+              >
+                {{ value }}
+              </button>
+            }
+          </div>
+          <div class="actions">
+            <button type="button" class="btn" [disabled]="game.bet() === 0" (click)="game.clearBet()">Clear bet</button>
+            <button type="button" class="btn primary" [disabled]="game.bet() === 0" (click)="game.deal()">Deal</button>
+          </div>
+        }
+      }
+      @case ('player') {
+        <div class="actions">
+          <button type="button" class="btn primary" (click)="game.hit()">Hit</button>
+          <button type="button" class="btn primary" (click)="game.stand()">Stand</button>
+          <button type="button" class="btn" [disabled]="!game.canDouble()" (click)="game.doubleDown()">Double down</button>
+        </div>
+      }
+      @case ('settled') {
+        <div class="actions">
+          <button type="button" class="btn" (click)="game.newHand()">Change bet</button>
+          <button type="button" class="btn primary" [disabled]="!game.canDealAgain()" (click)="game.dealAgain()">
+            Deal again ({{ game.lastBet() | number }})
+          </button>
+        </div>
+      }
+    }
+  </section>
+</main>

@@ -1,0 +1,20 @@
+<main class="lobby">
+  <header class="intro">
+    <h1>Bens Casino</h1>
+    <p>Choose a game to play.</p>
+  </header>
+
+  <nav aria-label="Games">
+    <ul class="games">
+      @for (game of games; track game.id) {
+        <li>
+          <a class="game" [routerLink]="game.path">
+            <span class="emblem" aria-hidden="true">{{ game.emblem }}</span>
+            <span class="name">{{ game.name }}</span>
+            <span class="desc">{{ game.description }}</span>
+          </a>
+        </li>
+      }
+    </ul>
+  </nav>
+</main>
