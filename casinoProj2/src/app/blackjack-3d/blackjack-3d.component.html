@@ -1,0 +1,85 @@
+<div class="stage" #stage>
+  <canvas
+    #canvas
+    role="img"
+    aria-label="3D blackjack table with a dealer"
+  ></canvas>
+
+  @if (failed()) {
+    <div class="fallback">
+      <h2>The 3D table could not start</h2>
+      <p>Your browser or graphics driver did not give the page WebGL.</p>
+      <a class="btn primary" routerLink="/blackjack">Play the classic table</a>
+    </div>
+  }
+
+  <header class="hud top">
+    <div class="title">
+      <a class="back" routerLink="/">All games</a>
+      <h1>Blackjack</h1>
+    </div>
+    <p class="bank"><strong>{{ game.bankroll() | number }}</strong> chips</p>
+  </header>
+
+  <aside class="totals" aria-live="polite">
+    @if (dealerLabel()) {
+      <p><span>Dealer</span> {{ dealerLabel() }}</p>
+    }
+    @if (playerLabel()) {
+      <p><span>You</span> {{ playerLabel() }}</p>
+    }
+    @if (game.bet() > 0) {
+      <p class="bet"><span>Bet</span> {{ game.bet() | number }}</p>
+    }
+  </aside>
+
+  <footer class="hud bottom">
+    <p class="status" [attr.data-outcome]="busy() ? null : game.outcome()" aria-live="polite">
+      {{ status() }}
+    </p>
+
+    <section class="controls" aria-label="Actions">
+      @switch (game.phase()) {
+        @case ('betting') {
+          @if (game.broke()) {
+            <button type="button" class="btn primary" (click)="game.restart()">Restart with 1,000 chips</button>
+          } @else {
+            <div class="chips">
+              @for (value of chips; track value) {
+                <button
+                  type="button"
+                  class="chip"
+                  [attr.data-value]="value"
+                  [disabled]="busy() || game.bankroll() < value"
+                  [attr.aria-label]="'Add ' + value + ' chip to bet'"
+                  (click)="game.addChip(value)"
+                >
+                  {{ value }}
+                </button>
+              }
+            </div>
+            <div class="actions">
+              <button type="button" class="btn" [disabled]="busy() || game.bet() === 0" (click)="game.clearBet()">Clear bet</button>
+              <button type="button" class="btn primary" [disabled]="busy() || game.bet() === 0" (click)="game.deal()">Deal</button>
+            </div>
+          }
+        }
+        @case ('player') {
+          <div class="actions">
+            <button type="button" class="btn primary" [disabled]="busy()" (click)="game.hit()">Hit</button>
+            <button type="button" class="btn primary" [disabled]="busy()" (click)="game.stand()">Stand</button>
+            <button type="button" class="btn" [disabled]="busy() || !game.canDouble()" (click)="game.doubleDown()">Double down</button>
+          </div>
+        }
+        @case ('settled') {
+          <div class="actions">
+            <button type="button" class="btn" [disabled]="busy()" (click)="game.newHand()">Change bet</button>
+            <button type="button" class="btn primary" [disabled]="busy() || !game.canDealAgain()" (click)="game.dealAgain()">
+              Deal again ({{ game.lastBet() | number }})
+            </button>
+          </div>
+        }
+      }
+    </section>
+  </footer>
+</div>

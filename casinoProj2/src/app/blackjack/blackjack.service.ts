@@ -26,6 +26,8 @@ export class BlackjackService {
   readonly dealer = signal<Card[]>([]);
   readonly outcome = signal<Outcome | null>(null);
   readonly message = signal('Place your bet.');
+  /** The stake in play when the last hand settled, after any doubling. Used by the 3D table. */
+  readonly settledBet = signal(0);
 
   readonly holeHidden = computed(() => this.phase() === 'player');
   readonly dealerVisible = computed(() =>
@@ -169,6 +171,7 @@ export class BlackjackService {
   private settle(outcome: Outcome, lead: string): void {
     clearTimeout(this.timer);
     const bet = this.bet();
+    this.settledBet.set(bet);
     const payout = { blackjack: bet * 2.5, win: bet * 2, push: bet, lose: 0 }[outcome];
     const result = {
       blackjack: `Pays 3 to 2: you win ${bet * 1.5}.`,

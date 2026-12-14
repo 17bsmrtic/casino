@@ -1,1 +1,24 @@
-/* You can add global styles to this file, and also import other style files */
+/* Global styles: the casino fills the whole browser window. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  background: #1a0d0f; /* dark room colour, so no white shows anywhere */
+  overflow-x: hidden;
+}
+
+/* Hide the scrollbar but keep scrolling working for tall pages. */
+html {
+  scrollbar-width: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+}
+
+app-root {
+  display: block;
+}
