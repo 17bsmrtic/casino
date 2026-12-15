@@ -161,7 +161,6 @@ export class CasinoFloorScene {
     this.buildLights();
     this.buildSigns();
     this.buildSlots();
-    this.buildPillars();
     this.buildRoulette();
     this.buildBlackjackTable(TABLE_POS, 0, true);
     this.buildBlackjackTable(v3(6.8, 0, -5.2), -0.4, false);
@@ -812,20 +811,6 @@ export class CasinoFloorScene {
     }
   }
 
-  private buildPillars(): void {
-    const marble = this.std('#d9d2c4', 0.35);
-    const brass = this.std('#d2a94f', 0.35, 0.8);
-    for (const [x, z] of [[-7.5, 1.5], [7.5, 1.5], [-7.5, -9.5], [7.5, -9.5], [-13, 1.5], [13, 1.5], [-13, -9.5], [13, -9.5], [-13, 7], [13, 7], [7.5, -15.5], [0, -15.5]]) {
-      const group = new THREE.Group();
-      group.position.set(x, 0, z);
-      this.scene.add(group);
-      this.add(new THREE.BoxGeometry(0.8, 0.25, 0.8), brass, group).position.y = 0.125;
-      this.add(new THREE.CylinderGeometry(0.28, 0.3, ROOM.height - 0.5, 20), marble, group).position.y = ROOM.height / 2;
-      this.add(new THREE.BoxGeometry(0.8, 0.25, 0.8), brass, group).position.y = ROOM.height - 0.125;
-      this.colliders.push({ x, z, hx: 0.4, hz: 0.4 });
-    }
-  }
-
   /* ---------------------------------------------------------------------- */
   /*  Slot machines                                                         */
   /* ---------------------------------------------------------------------- */
@@ -1246,8 +1231,8 @@ export class CasinoFloorScene {
   }
 
   private buildBodyguard(at: THREE.Vector3): void {
-    const suit = this.std('#0b0c0f', 0.62);
-    const suitLight = this.std('#17181d', 0.55);
+    const suit = this.std('#1c1e25', 0.55);
+    const suitLight = this.std('#2b2e38', 0.5);
     const shirt = this.std('#f3f1ea', 0.55);
     const skin = this.std('#8a5a3d', 0.6);
     const skinDark = this.std('#6f452d', 0.7);
