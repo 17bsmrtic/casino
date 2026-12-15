@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createDealer, createTableShell } from '../shared/casino-look';
 
 /* -------------------------------------------------------------------------- */
 /*  Public API                                                                */
@@ -461,71 +462,19 @@ export class CasinoFloorScene {
   }
 
   private buildDealer(): void {
-    const skin = this.std('#e0ac84', 0.7);
-    const shirt = this.std('#f1ede2', 0.85);
-    const vest = this.std('#16191a', 0.7);
-    const trousers = this.std('#101214', 0.8);
-    const hair = this.std('#1b1210', 0.6);
-    const tie = this.std('#9e1f32', 0.6);
-
-    const body = new THREE.Group();
+    const model = createDealer((o) => this.own(o));
+    const skin = model.skin;
+    const shirt = model.shirt;
+    const body = model.root;
     body.position.copy(DEALER_POS);
     this.scene.add(body);
-
-    for (const side of [-1, 1]) {
-      this.add(new THREE.BoxGeometry(0.15, 0.85, 0.17), trousers, body).position.set(side * 0.09, 0.425, 0);
-    }
-    this.torso = this.add(new THREE.CylinderGeometry(0.23, 0.2, 0.65, 24), shirt, body);
-    this.torso.position.y = 1.175;
-    this.torso.scale.z = 0.62;
-    for (const side of [-1, 1]) {
-      const panel = this.add(new THREE.BoxGeometry(0.15, 0.55, 0.02), vest, body);
-      panel.position.set(side * 0.1, 1.15, 0.125);
-      panel.rotation.y = side * 0.3;
-    }
-    this.add(new THREE.CylinderGeometry(0.055, 0.06, 0.1, 12), skin, body).position.y = 1.55;
-    for (const side of [-1, 1]) {
-      const wing = this.add(new THREE.ConeGeometry(0.035, 0.08, 10), tie, body);
-      wing.rotation.z = (-side * Math.PI) / 2;
-      wing.position.set(side * 0.04, 1.47, 0.12);
-    }
-    this.add(new THREE.SphereGeometry(0.02, 8, 6), tie, body).position.set(0, 1.47, 0.125);
-
-    this.head = new THREE.Group();
-    this.head.position.set(0, 1.68, 0.01);
-    body.add(this.head);
-    this.add(new THREE.SphereGeometry(0.115, 24, 18), skin, this.head);
-    const cap = this.add(new THREE.SphereGeometry(0.122, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), hair, this.head);
-    cap.rotation.x = -0.4;
-    cap.position.y = 0.008;
-    for (const side of [-1, 1]) {
-      this.add(new THREE.SphereGeometry(0.025, 10, 8), skin, this.head).position.set(side * 0.115, 0, 0);
-      const eye = new THREE.Group();
-      eye.position.set(side * 0.042, 0.02, 0.103);
-      this.head.add(eye);
-      const white = this.add(new THREE.SphereGeometry(0.019, 10, 8), this.std('#ffffff', 0.4), eye, false);
-      white.scale.z = 0.5;
-      this.add(new THREE.SphereGeometry(0.01, 8, 6), this.std('#15110f', 0.3), eye, false).position.z = 0.008;
-      this.eyes.push(eye);
-      const brow = this.add(new THREE.BoxGeometry(0.045, 0.008, 0.01), hair, this.head, false);
-      brow.position.set(side * 0.042, 0.055, 0.104);
-      const stache = this.add(new THREE.CapsuleGeometry(0.008, 0.04, 3, 6), hair, this.head, false);
-      stache.rotation.z = Math.PI / 2 - side * 0.25;
-      stache.position.set(side * 0.022, -0.03, 0.108);
-    }
-    this.add(new THREE.SphereGeometry(0.017, 8, 6), skin, this.head).position.set(0, -0.005, 0.116);
-    const smile = this.add(
-      new THREE.TorusGeometry(0.03, 0.004, 6, 14, Math.PI),
-      this.std('#5a2020', 0.6),
-      this.head,
-      false,
-    );
-    smile.rotation.z = Math.PI;
-    smile.position.set(0, -0.056, 0.102);
+    this.torso = model.torso;
+    this.head = model.head;
+    this.eyes = model.eyes;
 
     const makeArm = (side: 1 | -1): Arm => {
-      const limb = (radius: number) => this.add(new THREE.CylinderGeometry(radius, radius, 1, 10), shirt);
-      this.add(new THREE.SphereGeometry(0.062, 12, 10), shirt, body).position.set(side * 0.23, 1.42, 0);
+      const limb = (radius: number) => this.add(new THREE.CylinderGeometry(radius, radius, 1, 14), shirt);
+      this.add(new THREE.SphereGeometry(0.062, 14, 10), shirt, body).position.set(side * 0.23, 1.42, 0);
       const rest = v3(side * 0.3, 0.95, -6.78);
       return {
         shoulder: v3(side * 0.23, 1.42, DEALER_POS.z),
@@ -1047,30 +996,9 @@ export class CasinoFloorScene {
     group.rotation.y = rotY;
     this.scene.add(group);
 
-    const felt = this.std('#14513b', 1);
-    const wood = this.std('#3a2418', 0.5);
     const dark = this.std('#16191a', 0.6);
-    const brass = this.std('#d2a94f', 0.3, 0.8);
-
-    const ellipse = (a: number, b: number) => {
-      const shape = new THREE.Shape();
-      shape.absellipse(0, 0, a, b, 0, Math.PI * 2, false, 0);
-      return shape;
-    };
-    const slab = (shape: THREE.Shape, depth: number, y: number, mat: THREE.Material) => {
-      const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 64 });
-      const mesh = this.add(geo, mat, group);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.position.y = y;
-      return mesh;
-    };
-
-    slab(ellipse(1.5, 0.95), 0.1, 0.8, felt);
-    const rim = ellipse(1.62, 1.07);
-    rim.holes.push(new THREE.Path().absellipse(0, 0, 1.5, 0.95, 0, Math.PI * 2, false, 0));
-    slab(rim, 0.14, 0.83, wood);
-    slab(ellipse(1.4, 0.85), 0.72, 0.08, dark);
-    slab(ellipse(1.2, 0.72), 0.08, 0, brass);
+    const shell = createTableShell((o) => this.own(o), this.renderer.capabilities.getMaxAnisotropy());
+    group.add(shell.group);
 
     // printed markings
     const [marks, g] = makeCanvas(1536, 972);

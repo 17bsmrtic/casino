@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { Card, Outcome, Phase } from '../blackjack/blackjack.models';
+import {
+  createDealer,
+  createTableShell,
+  makeCarpetTexture,
+  makeWallTexture,
+  TABLE_HEIGHT,
+} from '../shared/casino-look';
 
 /* -------------------------------------------------------------------------- */
 /*  Public API                                                                */
@@ -29,20 +36,23 @@ export interface SceneCallbacks {
 
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-const FLOOR_Y = -3.4;
+/** The shared casino models are built in metres; this scales them up to this scene's units. */
+const S = 3.2;
+const FLOOR_Y = -TABLE_HEIGHT * S;
+const DEALER_BODY_Z = -3.95;
 const CARD_W = 1.1;
 const CARD_H = 1.54;
 const CARD_T = 0.02;
 const PLAYER_Z = 0.95;
 const DEALER_Z = -1.15;
-const UPPER_ARM = 2.2;
-const FORE_ARM = 2.3;
-const HEAD_Y = FLOOR_Y + 6.5;
-const SPOT_INTENSITY = 550; // raise or lower if the table looks too dark or washed out
+const UPPER_ARM = 1.9;
+const FORE_ARM = 2.0;
+const HEAD_Y = FLOOR_Y + 1.68 * S;
+const SPOT_INTENSITY = 520; // raise or lower if the table looks too dark or washed out
 
-const SHOE_TOP = new THREE.Vector3(2.9, 0.86, -2.45);
+const SHOE_TOP = new THREE.Vector3(2.2, 0.86, -1.9);
 const DISCARD = new THREE.Vector3(-3.5, 0.1, -2.0);
-const RACK = new THREE.Vector3(0, 0.3, -2.8);
+const RACK = new THREE.Vector3(0, 0.3, -2.55);
 const BET_POS = new THREE.Vector3(0, 0, 2.3);
 const IDLE_LOOK = new THREE.Vector3(0, 2.4, 8);
 
@@ -51,10 +61,10 @@ const CAMERA_TARGET = new THREE.Vector3(0, 0.2, 0.4);
 
 /** Solid things the dealer's arms must reach over, never through. */
 const OBSTACLES: ReadonlyArray<{ min: THREE.Vector3; max: THREE.Vector3 }> = [
-  { min: v3(-5.4, -5, -3.75), max: v3(5.4, 0.55, -3.05) }, // wooden rim, dealer side
-  { min: v3(-5.4, -5, -3.05), max: v3(5.4, 0.3, 3.8) }, // felt
-  { min: v3(-1.9, -1, -3.45), max: v3(1.9, 0.72, -2.3) }, // chip rack and its stacks
-  { min: v3(2.05, -1, -3.55), max: v3(3.75, 0.95, -1.35) }, // card shoe
+  { min: v3(-5.4, -5, -3.55), max: v3(5.4, 0.5, -3.0) }, // padded rail, dealer side
+  { min: v3(-5.4, -5, -3.0), max: v3(5.4, 0.3, 3.8) }, // felt
+  { min: v3(-1.9, -1, -3.05), max: v3(1.9, 0.72, -2.0) }, // chip rack and its stacks
+  { min: v3(1.3, -1, -3.05), max: v3(3.1, 0.95, -0.8) }, // card shoe
 ];
 
 const CHIP_VALUES = [500, 100, 50, 10] as const;
@@ -961,31 +971,19 @@ export class BlackjackScene {
   }
 
   private buildEnvironment(): void {
-    this.scene.background = new THREE.Color('#1a0d0f');
-    this.scene.fog = new THREE.Fog('#1a0d0f', 22, 48);
+    this.scene.background = new THREE.Color('#120709');
+    this.scene.fog = new THREE.FogExp2('#120709', 0.0045);
+    const aniso = this.renderer.capabilities.getMaxAnisotropy();
+    const own = <T extends { dispose(): void }>(o: T): T => this.own(o);
+    const brass = this.std('#d2a94f', 0.35, 0.8);
+    const marble = this.std('#d9d2c4', 0.35);
 
-    // carpet
-    const [carpet, g] = makeCanvas(256, 256);
-    g.fillStyle = '#34141a';
-    g.fillRect(0, 0, 256, 256);
-    g.strokeStyle = 'rgba(210,169,79,0.28)';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(128, 8);
-    g.lineTo(248, 128);
-    g.lineTo(128, 248);
-    g.lineTo(8, 128);
-    g.closePath();
-    g.stroke();
-    g.beginPath();
-    g.arc(128, 128, 14, 0, Math.PI * 2);
-    g.stroke();
-    const carpetTex = this.own(this.finishTexture(carpet));
-    carpetTex.wrapS = carpetTex.wrapT = THREE.RepeatWrapping;
-    carpetTex.repeat.set(16, 16);
+    // same carpet and walls as the casino floor (2 m tiles, scaled up by S)
     const floor = this.add(
-      new THREE.PlaneGeometry(90, 90),
-      this.own(new THREE.MeshStandardMaterial({ map: carpetTex, roughness: 1 })),
+      new THREE.PlaneGeometry(240, 240),
+      this.own(
+        new THREE.MeshStandardMaterial({ map: makeCarpetTexture(own, 240 / (2 * S), 240 / (2 * S), aniso), roughness: 1 }),
+      ),
       this.scene,
       false,
     );
@@ -993,37 +991,65 @@ export class BlackjackScene {
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = FLOOR_Y;
 
-    // striped back wall
-    const [wall, w] = makeCanvas(128, 8);
-    w.fillStyle = '#2a1014';
-    w.fillRect(0, 0, 128, 8);
-    w.fillStyle = '#3a181e';
-    w.fillRect(0, 0, 32, 8);
-    const wallTex = this.own(this.finishTexture(wall));
-    wallTex.wrapS = THREE.RepeatWrapping;
-    wallTex.repeat.set(30, 1);
-    const wallMesh = this.add(
-      new THREE.PlaneGeometry(90, 26),
-      this.own(new THREE.MeshStandardMaterial({ map: wallTex, roughness: 1 })),
+    const wallW = 96;
+    const wallH = 4.6 * S;
+    const backZ = -8 * S;
+    const wall = this.add(
+      new THREE.PlaneGeometry(wallW, wallH),
+      this.own(new THREE.MeshStandardMaterial({ map: makeWallTexture(own, wallW / (2 * S), aniso), roughness: 0.9 })),
       this.scene,
       false,
     );
-    wallMesh.position.set(0, FLOOR_Y + 13, -16);
+    wall.position.set(0, FLOOR_Y + wallH / 2, backZ);
+    this.add(new THREE.BoxGeometry(wallW, 0.16 * S, 0.3), brass, this.scene, false).position.set(
+      0,
+      FLOOR_Y + wallH - 0.08 * S,
+      backZ + 0.15,
+    );
 
-    // string of warm bulbs
-    const bulb = this.own(new THREE.MeshBasicMaterial({ color: '#ffd89a' }));
-    const bulbGeo = this.own(new THREE.SphereGeometry(0.17, 12, 8));
-    const count = 26;
-    for (let i = 0; i <= count; i++) {
-      const t = i / count;
-      const mesh = new THREE.Mesh(bulbGeo, bulb);
-      mesh.position.set(-16 + 32 * t, 5.6 - 2.3 * (1 - Math.pow(2 * t - 1, 2)), -15.4);
-      this.scene.add(mesh);
+    // neon sign on the back wall, as on the casino floor
+    const [neon, g] = makeCanvas(1024, 256);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '700 170px Georgia, serif';
+    g.shadowColor = '#ff4f7a';
+    g.shadowBlur = 40;
+    g.fillStyle = '#ffd6e0';
+    g.fillText('CASINO', 512, 135);
+    g.shadowBlur = 16;
+    g.fillText('CASINO', 512, 135);
+    const sign = this.add(
+      new THREE.PlaneGeometry(5 * S, 1.25 * S),
+      this.own(new THREE.MeshBasicMaterial({ map: this.own(this.finishTexture(neon)), transparent: true })),
+      this.scene,
+      false,
+    );
+    sign.position.set(0, FLOOR_Y + 3.0 * S, backZ + 0.1);
+
+    // marble pillars flanking the table
+    for (const x of [-13, 13]) {
+      const group = new THREE.Group();
+      group.position.set(x, FLOOR_Y, backZ + 3);
+      this.scene.add(group);
+      this.add(new THREE.BoxGeometry(0.8 * S, 0.25 * S, 0.8 * S), brass, group).position.y = 0.125 * S;
+      this.add(new THREE.CylinderGeometry(0.28 * S, 0.3 * S, wallH - 0.5 * S, 24), marble, group).position.y = wallH / 2;
+      this.add(new THREE.BoxGeometry(0.8 * S, 0.25 * S, 0.8 * S), brass, group).position.y = wallH - 0.125 * S;
     }
   }
 
   private buildLights(): void {
-    this.scene.add(new THREE.HemisphereLight('#ffe8c8', '#2a1216', 0.7));
+    this.scene.add(new THREE.HemisphereLight('#ffe2bd', '#3a1a1e', 1.5));
+
+    // warm room lights, like the casino floor (candela scales with S squared)
+    for (const [x, y, z, power] of [
+      [-18, 10, -4, 700],
+      [18, 10, -4, 700],
+      [0, 11, 10, 600],
+    ] as const) {
+      const light = new THREE.PointLight('#ffd9a0', power, 0, 2);
+      light.position.set(x, y, z);
+      this.scene.add(light);
+    }
 
     const spot = new THREE.SpotLight('#fff1d6', SPOT_INTENSITY, 0, 0.62, 0.65, 2);
     spot.position.set(0, 11, 1.2);
@@ -1036,55 +1062,23 @@ export class BlackjackScene {
     spot.shadow.normalBias = 0.02;
     this.scene.add(spot, spot.target);
 
-    const fill = new THREE.DirectionalLight('#9fb4ff', 0.35);
+    const fill = new THREE.DirectionalLight('#ffe2c0', 0.45);
     fill.position.set(-6, 6, 8);
     this.scene.add(fill);
 
     // soft light on the dealer's face
-    const face = new THREE.PointLight('#ffd9b0', 30, 0, 2);
+    const face = new THREE.PointLight('#ffd9b0', 45, 0, 2);
     face.position.set(0, 3.8, -1.2);
     this.scene.add(face);
   }
 
   private buildTable(): void {
-    const feltMat = this.std('#14513b', 1);
-    const wood = this.std('#3a2418', 0.55);
-    const brass = this.std('#d2a94f', 0.35, 0.8);
-    const dark = this.std('#16191a', 0.6);
-
-    const ellipse = (a: number, b: number) => {
-      const s = new THREE.Shape();
-      s.absellipse(0, 0, a, b, 0, Math.PI * 2, false, 0);
-      return s;
-    };
-    const extrude = (shape: THREE.Shape, depth: number, bevel: number) =>
-      new THREE.ExtrudeGeometry(shape, {
-        depth,
-        bevelEnabled: bevel > 0,
-        bevelThickness: bevel,
-        bevelSize: bevel,
-        bevelSegments: 3,
-        curveSegments: 96,
-      });
-
-    // felt top (top surface sits at y = 0)
-    const felt = this.add(extrude(ellipse(4.8, 3.2), 0.3, 0.04), feltMat);
-    felt.rotation.x = -Math.PI / 2;
-    felt.position.y = -0.34;
-
-    // wooden rim with a hole for the felt
-    const rimShape = ellipse(5.25, 3.65);
-    rimShape.holes.push(new THREE.Path().absellipse(0, 0, 4.8, 3.2, 0, Math.PI * 2, false, 0));
-    const rim = this.add(extrude(rimShape, 0.5, 0.04), wood);
-    rim.rotation.x = -Math.PI / 2;
-    rim.position.y = -0.34;
-
-    // apron, pedestal and base
-    const apron = this.add(extrude(ellipse(4.6, 3.0), 0.6, 0), dark);
-    apron.rotation.x = -Math.PI / 2;
-    apron.position.y = -0.98;
-    this.add(new THREE.CylinderGeometry(0.7, 0.9, 2.4, 24), dark).position.y = -2.2;
-    this.add(new THREE.CylinderGeometry(1.8, 1.9, 0.2, 32), brass).position.y = FLOOR_Y + 0.1;
+    const shell = createTableShell((o) => this.own(o), this.renderer.capabilities.getMaxAnisotropy());
+    shell.group.scale.setScalar(S);
+    shell.group.position.y = FLOOR_Y;
+    this.scene.add(shell.group);
+    const brass = shell.brass;
+    const dark = shell.dark;
 
     // printed markings
     const [marks, g] = makeCanvas(2048, 1365);
@@ -1123,7 +1117,7 @@ export class BlackjackScene {
 
     // chip rack in front of the dealer
     const rack = new THREE.Group();
-    rack.position.set(0, 0, -2.85);
+    rack.position.set(RACK.x, 0, RACK.z);
     this.scene.add(rack);
     this.add(new THREE.BoxGeometry(3.4, 0.14, 0.85), dark, rack).position.y = 0.07;
     CHIP_VALUES.forEach((value, i) => {
@@ -1141,87 +1135,25 @@ export class BlackjackScene {
   }
 
   private buildDealer(): void {
-    const skin = this.std('#e0ac84', 0.7);
-    const shirt = this.std('#f1ede2', 0.85);
-    const vest = this.std('#16191a', 0.7);
-    const trousers = this.std('#101214', 0.8);
-    const hair = this.std('#1b1210', 0.6);
-    const tie = this.std('#9e1f32', 0.6);
-    const gold = this.std('#d2a94f', 0.35, 0.8);
-
-    const body = new THREE.Group();
-    body.position.set(0, FLOOR_Y, -4.4);
+    const model = createDealer((o) => this.own(o));
+    const shirt = model.shirt;
+    const skin = model.skin;
+    const body = model.root;
+    body.scale.setScalar(S);
+    body.position.set(0, FLOOR_Y, DEALER_BODY_Z);
     this.scene.add(body);
-
-    // legs and torso
-    this.add(new THREE.BoxGeometry(0.75, 2.3, 0.8), trousers, body).position.set(-0.42, 1.15, 0);
-    this.add(new THREE.BoxGeometry(0.75, 2.3, 0.8), trousers, body).position.set(0.42, 1.15, 0);
-    this.torso = this.add(new THREE.CylinderGeometry(1.05, 0.95, 3.3, 32), shirt, body);
-    this.torso.position.y = 3.75;
-    this.torso.scale.z = 0.6;
-    for (const side of [-1, 1]) {
-      const panel = this.add(new THREE.BoxGeometry(0.7, 2.7, 0.1), vest, body);
-      panel.position.set(side * 0.5, 3.65, 0.58);
-      panel.rotation.y = side * 0.33;
-    }
-    for (let i = 0; i < 3; i++) {
-      this.add(new THREE.SphereGeometry(0.06, 8, 6), gold, body).position.set(0.18, 3.2 + i * 0.55, 0.66);
-    }
-    this.add(new THREE.CylinderGeometry(0.28, 0.3, 0.5, 16), skin, body).position.y = 5.65;
-
-    // bow tie
-    for (const side of [-1, 1]) {
-      const wing = this.add(new THREE.ConeGeometry(0.17, 0.4, 12), tie, body);
-      wing.rotation.z = (-side * Math.PI) / 2;
-      wing.position.set(side * 0.2, 5.2, 0.62);
-    }
-    this.add(new THREE.SphereGeometry(0.09, 10, 8), tie, body).position.set(0, 5.2, 0.64);
-
-    // head
-    this.head = new THREE.Group();
-    this.head.position.set(0, 6.5, 0.1);
-    body.add(this.head);
-    this.add(new THREE.SphereGeometry(0.62, 32, 24), skin, this.head);
-    const cap = this.add(new THREE.SphereGeometry(0.66, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), hair, this.head);
-    cap.rotation.x = -0.4;
-    cap.position.y = 0.04;
-    for (const side of [-1, 1]) {
-      this.add(new THREE.SphereGeometry(0.13, 12, 10), skin, this.head).position.set(side * 0.62, 0, 0);
-      const eye = new THREE.Group();
-      eye.position.set(side * 0.22, 0.1, 0.56);
-      this.head.add(eye);
-      const white = this.add(new THREE.SphereGeometry(0.1, 14, 10), this.std('#ffffff', 0.4), eye, false);
-      white.scale.z = 0.5;
-      this.add(new THREE.SphereGeometry(0.055, 12, 8), this.std('#15110f', 0.3), eye, false).position.z = 0.04;
-      this.eyes.push(eye);
-
-      const brow = this.add(new THREE.BoxGeometry(0.24, 0.045, 0.05), hair, this.head, false);
-      brow.position.set(side * 0.22, 0.29, 0.56);
-      this.brows.push(brow);
-
-      const stache = this.add(new THREE.CapsuleGeometry(0.045, 0.2, 4, 8), hair, this.head, false);
-      stache.rotation.z = Math.PI / 2 + side * -0.25;
-      stache.position.set(side * 0.12, -0.15, 0.58);
-    }
-    this.add(new THREE.SphereGeometry(0.09, 12, 10), skin, this.head).position.set(0, -0.02, 0.62);
-
-    this.mouth = new THREE.Group();
-    this.mouth.position.set(0, -0.3, 0.55);
-    this.head.add(this.mouth);
-    const smile = this.add(
-      new THREE.TorusGeometry(0.16, 0.022, 8, 20, Math.PI),
-      this.std('#5a2020', 0.6),
-      this.mouth,
-      false,
-    );
-    smile.rotation.z = Math.PI;
+    this.torso = model.torso;
+    this.head = model.head;
+    this.mouth = model.mouth;
+    this.brows = model.brows;
+    this.eyes = model.eyes;
 
     // shoulders and arms (arms are solved in world space)
     const makeArm = (side: 1 | -1): Arm => {
-      const shoulder = v3(side * 1.0, FLOOR_Y + 5.0, -4.4);
-      this.add(new THREE.SphereGeometry(0.36, 16, 12), shirt, body).position.set(side * 1.0, 5.0, 0);
+      const shoulder = v3(side * model.shoulder.x * S, FLOOR_Y + model.shoulder.y * S, DEALER_BODY_Z);
+      this.add(new THREE.SphereGeometry(0.062, 14, 10), shirt, body).position.set(side * model.shoulder.x, 1.42, 0);
       const limb = (radius: number) => {
-        const geo = new THREE.CylinderGeometry(radius, radius, 1, 14);
+        const geo = new THREE.CylinderGeometry(radius, radius, 1, 16);
         return this.add(geo, shirt);
       };
       const rest = v3(side * 1.7, 0.45, -1.95);
@@ -1231,10 +1163,10 @@ export class BlackjackScene {
         rest,
         pole: v3(side * 0.5, -1, -0.35),
         target: rest.clone(),
-        upper: limb(0.28),
-        fore: limb(0.24),
-        elbow: this.add(new THREE.SphereGeometry(0.29, 14, 10), shirt),
-        hand: this.add(new THREE.SphereGeometry(0.27, 16, 12), skin),
+        upper: limb(0.15),
+        fore: limb(0.13),
+        elbow: this.add(new THREE.SphereGeometry(0.15, 16, 12), shirt),
+        hand: this.add(new THREE.SphereGeometry(0.16, 18, 14), skin),
       };
     };
     this.arms = { left: makeArm(1), right: makeArm(-1) };
@@ -1249,12 +1181,12 @@ export class BlackjackScene {
   private stepDealer(dt: number): void {
     const breathe = Math.sin(this.time * 1.7);
     this.torso.scale.y = 1 + breathe * 0.008;
-    this.head.position.y = 6.5 + breathe * 0.02;
+    this.head.position.y = 1.68 + breathe * 0.006;
 
     // head follows the action, or watches the player when idle
     const goal = this.running ? this.lookGoal : IDLE_LOOK;
     this.lookNow.lerp(goal, Math.min(1, dt * 5));
-    const headWorld = v3(0, HEAD_Y, -4.3);
+    const headWorld = v3(0, HEAD_Y, DEALER_BODY_Z + 0.1);
     const dx = this.lookNow.x - headWorld.x;
     const dy = this.lookNow.y - headWorld.y;
     const dz = this.lookNow.z - headWorld.z;
@@ -1280,7 +1212,7 @@ export class BlackjackScene {
     const tilt = -Math.min(m, 0) * 0.4;
     this.brows[0].rotation.z = tilt;
     this.brows[1].rotation.z = -tilt;
-    this.brows.forEach((b) => (b.position.y = 0.29 + Math.max(m, 0) * 0.03));
+    this.brows.forEach((b) => (b.position.y = (b.userData['baseY'] as number) + Math.max(m, 0) * 0.006));
 
     this.solveArm(this.arms.left, 0, dt);
     this.solveArm(this.arms.right, Math.PI, dt);
