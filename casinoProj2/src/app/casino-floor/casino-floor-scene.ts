@@ -898,7 +898,7 @@ export class CasinoFloorScene {
     let index = 0;
     for (const side of [-1, 1]) {
       for (let z = -18.6; z <= 9.4; z += 1.3) {
-        if (side === 1 && z < -9.5) continue; // that corner is the poker room
+        if (side === 1 && z < -8.8) continue; // that corner is the poker room
         const machine = new THREE.Group();
         machine.position.set(side * 16.5, 0, z);
         machine.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
