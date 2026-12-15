@@ -14,6 +14,13 @@ export interface CasinoGame {
  */
 export const GAMES: readonly CasinoGame[] = [
   {
+    id: 'casino-floor',
+    name: 'Casino floor',
+    description: 'Walk around the casino in first person and sit down at the blackjack table.',
+    emblem: '♦',
+    path: 'casino-floor',
+  },
+  {
     id: 'blackjack-3d',
     name: 'Blackjack 3D',
     description: 'Sit at a 3D table and play against a live dealer. Blackjack pays 3 to 2.',

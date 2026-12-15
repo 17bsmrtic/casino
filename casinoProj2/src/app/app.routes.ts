@@ -4,6 +4,12 @@ import { MenuComponent } from './menu/menu.component';
 export const routes: Routes = [
   { path: '', component: MenuComponent, title: 'Casino' },
   {
+    path: 'casino-floor',
+    title: 'Casino floor',
+    loadComponent: () =>
+      import('./casino-floor/casino-floor.component').then((m) => m.CasinoFloorComponent),
+  },
+  {
     path: 'blackjack-3d',
     title: 'Blackjack 3D',
     loadComponent: () =>

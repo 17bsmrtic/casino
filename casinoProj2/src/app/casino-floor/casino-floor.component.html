@@ -1,0 +1,46 @@
+<div class="stage" #stage>
+  <canvas
+    #canvas
+    role="img"
+    aria-label="First-person view of a casino floor with slot machines and a blackjack table"
+  ></canvas>
+
+  @if (failed()) {
+    <div class="fallback">
+      <h2>The casino floor could not start</h2>
+      <p>Your browser or graphics driver did not give the page WebGL.</p>
+      <a class="btn primary" routerLink="/blackjack">Play the classic table</a>
+    </div>
+  }
+
+  <header class="hud top">
+    <a class="back" routerLink="/">All games</a>
+  </header>
+
+  <div class="crosshair" aria-hidden="true"></div>
+
+  @if (showHelp() && !failed()) {
+    <aside class="help" aria-label="Controls">
+      <h2>Walk the casino floor</h2>
+      <p>Click to look around with the mouse, or drag to turn.</p>
+      <ul>
+        <li><b>W A S D</b> or the arrow keys to walk</li>
+        <li><b>Shift</b> to run</li>
+        <li><b>E</b> to interact</li>
+      </ul>
+      <p>Head for the BLACKJACK sign at the back of the room. On a touch screen, drag on the left half to walk and on the right half to look.</p>
+    </aside>
+  }
+
+  <footer class="hud bottom">
+    @if (prompt(); as text) {
+      <button type="button" class="prompt" (click)="sitDown()">
+        <kbd>E</kbd> {{ text.replace('Press E to ', '') }}
+      </button>
+    }
+  </footer>
+
+  @if (leaving()) {
+    <div class="fade" aria-hidden="true"></div>
+  }
+</div>

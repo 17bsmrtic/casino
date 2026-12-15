@@ -27,6 +27,8 @@ export interface SceneCallbacks {
 /*  Layout constants (world units; the table top is y = 0)                    */
 /* -------------------------------------------------------------------------- */
 
+const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
 const FLOOR_Y = -3.4;
 const CARD_W = 1.1;
 const CARD_H = 1.54;
@@ -47,6 +49,14 @@ const IDLE_LOOK = new THREE.Vector3(0, 2.4, 8);
 const CAMERA_OFFSET = new THREE.Vector3(0, 5.4, 10.4); // relative to the target
 const CAMERA_TARGET = new THREE.Vector3(0, 0.2, 0.4);
 
+/** Solid things the dealer's arms must reach over, never through. */
+const OBSTACLES: ReadonlyArray<{ min: THREE.Vector3; max: THREE.Vector3 }> = [
+  { min: v3(-5.4, -5, -3.75), max: v3(5.4, 0.55, -3.05) }, // wooden rim, dealer side
+  { min: v3(-5.4, -5, -3.05), max: v3(5.4, 0.3, 3.8) }, // felt
+  { min: v3(-1.9, -1, -3.45), max: v3(1.9, 0.72, -2.3) }, // chip rack and its stacks
+  { min: v3(2.05, -1, -3.55), max: v3(3.75, 0.95, -1.35) }, // card shoe
+];
+
 const CHIP_VALUES = [500, 100, 50, 10] as const;
 const CHIP_COLORS: Record<number, string> = {
   10: '#9e1f32',
@@ -64,7 +74,6 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 const smooth = (a: number, b: number, t: number) => easeInOut(clamp01((t - a) / (b - a)));
-const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 type HandName = 'player' | 'dealer';
 
@@ -77,6 +86,8 @@ interface CardRecord {
 }
 
 interface Arm {
+  /** Signed angle the elbow has been swung up around the shoulder-hand line. */
+  phi: number;
   shoulder: THREE.Vector3;
   rest: THREE.Vector3;
   pole: THREE.Vector3;
@@ -92,6 +103,12 @@ interface Tween {
   duration: number;
   fn: (progress: number) => void;
   resolve: () => void;
+}
+
+function shade(hex: string, amount: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c: number) => Math.round(amount >= 0 ? c + (255 - c) * amount : c * (1 + amount));
+  return `rgb(${mix((n >> 16) & 255)},${mix((n >> 8) & 255)},${mix(n & 255)})`;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -152,7 +169,7 @@ export class BlackjackScene {
   private readonly cardBack: THREE.MeshStandardMaterial;
   private readonly faceMats = new Map<string, THREE.MeshStandardMaterial>();
   private readonly chipMats = new Map<number, THREE.Material[]>();
-  private readonly chipGeo: THREE.CylinderGeometry;
+  private readonly chipGeo: THREE.BufferGeometry;
   private betGroup: THREE.Group | null = null;
   private betShown = 0;
   private settleQueued = false;
@@ -170,6 +187,7 @@ export class BlackjackScene {
   private blinkLeft = 0;
   private readonly lookGoal = IDLE_LOOK.clone();
   private readonly lookNow = IDLE_LOOK.clone();
+  private readonly tmp = new THREE.Vector3();
 
   // camera
   private fit = 1;
@@ -191,7 +209,7 @@ export class BlackjackScene {
     this.cardBack = this.own(
       new THREE.MeshStandardMaterial({ map: this.makeBackTexture(), roughness: 0.6 }),
     );
-    this.chipGeo = this.own(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 32));
+    this.chipGeo = this.own(this.makeChipGeometry());
 
     this.buildEnvironment();
     this.buildLights();
@@ -749,50 +767,168 @@ export class BlackjackScene {
     return group;
   }
 
+  /** A chip with a rounded edge: wall and chamfers (group 0), top face (1), bottom face (2). */
+  private makeChipGeometry(): THREE.BufferGeometry {
+    const N = 48;
+    const r = 0.42;
+    const h = 0.12;
+    const bev = 0.03;
+    const rin = r - bev;
+    const hy = h / 2;
+    const pos: number[] = [];
+    const nor: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+
+    // wall and chamfers: four rings joined into three bands
+    const rings = [
+      { rad: rin, y: hy, nr: 0.45, ny: 0.89 },
+      { rad: r, y: hy - bev, nr: 0.89, ny: 0.45 },
+      { rad: r, y: -hy + bev, nr: 0.89, ny: -0.45 },
+      { rad: rin, y: -hy, nr: 0.45, ny: -0.89 },
+    ];
+    rings.forEach((ring, j) => {
+      for (let i = 0; i <= N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        pos.push(Math.cos(a) * ring.rad, ring.y, Math.sin(a) * ring.rad);
+        nor.push(Math.cos(a) * ring.nr, ring.ny, Math.sin(a) * ring.nr);
+        uv.push(i / N, 1 - j / 3);
+      }
+    });
+    for (let j = 0; j < 3; j++) {
+      for (let i = 0; i < N; i++) {
+        const a = j * (N + 1) + i;
+        const b = a + 1;
+        const c = (j + 1) * (N + 1) + i;
+        const d = c + 1;
+        idx.push(a, b, d, a, d, c);
+      }
+    }
+    const wallCount = idx.length;
+
+    // flat top and bottom faces
+    const cap = (y: number, ny: number, up: boolean) => {
+      const base = pos.length / 3;
+      pos.push(0, y, 0);
+      nor.push(0, ny, 0);
+      uv.push(0.5, 0.5);
+      for (let i = 0; i <= N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        pos.push(Math.cos(a) * rin, y, Math.sin(a) * rin);
+        nor.push(0, ny, 0);
+        uv.push(0.5 + (Math.cos(a) * rin) / (2 * r), 0.5 - (Math.sin(a) * rin) / (2 * r));
+      }
+      for (let i = 0; i < N; i++) {
+        if (up) idx.push(base, base + i + 2, base + i + 1);
+        else idx.push(base, base + i + 1, base + i + 2);
+      }
+    };
+    cap(hy, 1, true);
+    cap(-hy, -1, false);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.addGroup(0, wallCount, 0);
+    geo.addGroup(wallCount, N * 3, 1);
+    geo.addGroup(wallCount + N * 3, N * 3, 2);
+    return geo;
+  }
+
   private chipMaterials(value: number): THREE.Material[] {
     let mats = this.chipMats.get(value);
     if (mats) return mats;
 
     const color = CHIP_COLORS[value] ?? '#9e1f32';
-    const [top, g] = makeCanvas(256, 256);
+    const ivory = '#f3eee0';
+    const SPOTS = 6;
+    const R = 512;
+
+    // top face: edge spots, inlay ring, suits and the value
+    const [top, g] = makeCanvas(1024, 1024);
+    g.translate(R, R);
     g.fillStyle = color;
-    g.fillRect(0, 0, 256, 256);
-    g.translate(128, 128);
-    g.fillStyle = '#faf6ec';
-    for (let i = 0; i < 8; i++) {
-      g.rotate(Math.PI / 4);
-      g.fillRect(-20, -128, 40, 34);
-    }
-    g.setTransform(1, 0, 0, 1, 0, 0);
     g.beginPath();
-    g.arc(128, 128, 84, 0, Math.PI * 2);
-    g.fillStyle = 'rgba(0,0,0,0.22)';
+    g.arc(0, 0, R, 0, Math.PI * 2);
+    g.fill();
+
+    g.fillStyle = ivory;
+    for (let k = 0; k < SPOTS; k++) {
+      const a = (k / SPOTS) * Math.PI * 2;
+      const half = 0.17;
+      g.beginPath();
+      g.arc(0, 0, R * 0.93, a - half, a + half);
+      g.arc(0, 0, R * 0.79, a + half, a - half, true);
+      g.closePath();
+      g.fill();
+    }
+
+    g.strokeStyle = ivory;
+    g.lineWidth = 7;
+    g.beginPath();
+    g.arc(0, 0, R * 0.74, 0, Math.PI * 2);
+    g.stroke();
+
+    g.fillStyle = shade(color, 0.16);
+    g.beginPath();
+    g.arc(0, 0, R * 0.66, 0, Math.PI * 2);
     g.fill();
     g.lineWidth = 5;
-    g.strokeStyle = '#faf6ec';
+    g.strokeStyle = 'rgba(243,238,224,0.85)';
+    g.beginPath();
+    g.arc(0, 0, R * 0.6, 0, Math.PI * 2);
     g.stroke();
-    g.fillStyle = '#faf6ec';
-    g.font = '700 62px Georgia, serif';
+
+    g.fillStyle = 'rgba(243,238,224,0.9)';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(String(value), 128, 134);
+    g.font = '700 70px Georgia, serif';
+    ['♠', '♥', '♦', '♣'].forEach((suit, i) => {
+      const a = Math.PI / 4 + (i * Math.PI) / 2;
+      g.fillText(suit, Math.cos(a) * R * 0.46, Math.sin(a) * R * 0.46);
+    });
+    g.font = `700 ${value >= 100 ? 170 : 200}px Georgia, serif`;
+    g.fillText(String(value), 0, 12);
 
-    const [sideCanvas, s] = makeCanvas(32, 8);
-    s.fillStyle = color;
-    s.fillRect(0, 0, 32, 8);
-    s.fillStyle = '#faf6ec';
-    s.fillRect(0, 0, 10, 8);
+    // fine speckle so the plastic is not perfectly flat
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    for (let i = 0; i < 1400; i++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.06)';
+      g.fillRect(Math.random() * 1024, Math.random() * 1024, 3, 3);
+    }
+
+    // side: matching edge spots, lit from above like a rounded edge
+    const [sideCanvas, s2] = makeCanvas(1024, 64);
+    s2.fillStyle = color;
+    s2.fillRect(0, 0, 1024, 64);
+    s2.fillStyle = ivory;
+    const spotW = 1024 * (0.34 / (Math.PI * 2));
+    for (let k = 0; k < SPOTS; k++) {
+      const cx = (k / SPOTS) * 1024;
+      s2.fillRect(cx - spotW / 2, 0, spotW, 64);
+      if (k === 0) s2.fillRect(1024 - spotW / 2, 0, spotW, 64);
+    }
+    const shadeBand = s2.createLinearGradient(0, 0, 0, 64);
+    shadeBand.addColorStop(0, 'rgba(255,255,255,0.22)');
+    shadeBand.addColorStop(0.5, 'rgba(0,0,0,0)');
+    shadeBand.addColorStop(1, 'rgba(0,0,0,0.3)');
+    s2.fillStyle = shadeBand;
+    s2.fillRect(0, 0, 1024, 64);
 
     const sideTex = this.finishTexture(sideCanvas);
     sideTex.wrapS = THREE.RepeatWrapping;
-    sideTex.repeat.set(4, 1);
     const topTex = this.finishTexture(top);
+    const make = (map: THREE.Texture) =>
+      new THREE.MeshPhysicalMaterial({
+        map,
+        roughness: 0.42,
+        clearcoat: 0.55,
+        clearcoatRoughness: 0.3,
+      });
 
-    mats = [
-      new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.5 }),
-      new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.5 }),
-      new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.5 }),
-    ];
+    mats = [make(sideTex), make(topTex), make(topTex)];
     this.chipMats.set(value, mats);
     return mats;
   }
@@ -989,14 +1125,14 @@ export class BlackjackScene {
     const rack = new THREE.Group();
     rack.position.set(0, 0, -2.85);
     this.scene.add(rack);
-    this.add(new THREE.BoxGeometry(3.4, 0.22, 0.85), dark, rack).position.y = 0.11;
+    this.add(new THREE.BoxGeometry(3.4, 0.14, 0.85), dark, rack).position.y = 0.07;
     CHIP_VALUES.forEach((value, i) => {
       for (let col = 0; col < 2; col++) {
         const x = -1.35 + (i * 2 + col) * 0.38;
-        for (let j = 0; j < 7; j++) {
+        for (let j = 0; j < 4; j++) {
           const chip = new THREE.Mesh(this.chipGeo, this.chipMaterials(value));
           chip.scale.set(0.8, 0.9, 0.8);
-          chip.position.set(x, 0.22 + 0.055 + j * 0.108, 0);
+          chip.position.set(x, 0.14 + 0.054 + j * 0.108, 0);
           chip.castShadow = true;
           rack.add(chip);
         }
@@ -1088,8 +1224,9 @@ export class BlackjackScene {
         const geo = new THREE.CylinderGeometry(radius, radius, 1, 14);
         return this.add(geo, shirt);
       };
-      const rest = v3(side * 1.55, 0.35, -2.45);
+      const rest = v3(side * 1.7, 0.45, -1.95);
       return {
+        phi: 0,
         shoulder,
         rest,
         pole: v3(side * 0.5, -1, -0.35),
@@ -1101,7 +1238,7 @@ export class BlackjackScene {
       };
     };
     this.arms = { left: makeArm(1), right: makeArm(-1) };
-    this.arms.right.rest.set(-1.9, 0.35, -2.2);
+    this.arms.right.rest.set(-1.9, 0.45, -2.2);
     this.arms.right.target.copy(this.arms.right.rest);
   }
 
@@ -1145,12 +1282,16 @@ export class BlackjackScene {
     this.brows[1].rotation.z = -tilt;
     this.brows.forEach((b) => (b.position.y = 0.29 + Math.max(m, 0) * 0.03));
 
-    this.solveArm(this.arms.left, 0);
-    this.solveArm(this.arms.right, Math.PI);
+    this.solveArm(this.arms.left, 0, dt);
+    this.solveArm(this.arms.right, Math.PI, dt);
   }
 
-  /** Two-bone inverse kinematics: shoulder -> elbow -> hand. */
-  private solveArm(arm: Arm, phase: number): void {
+  /**
+   * Two-bone inverse kinematics: shoulder -> elbow -> hand.
+   * If the arm would pass through the table, chip rack or shoe, the elbow is swung up
+   * around the shoulder-hand line until it clears, so the arm reaches over the chips.
+   */
+  private solveArm(arm: Arm, phase: number, dt: number): void {
     const target = arm.target.clone();
     target.y += Math.sin(this.time * 1.7 + phase) * 0.015;
 
@@ -1167,16 +1308,57 @@ export class BlackjackScene {
 
     const a = (UPPER_ARM * UPPER_ARM - FORE_ARM * FORE_ARM + reach * reach) / (2 * reach);
     const h = Math.sqrt(Math.max(UPPER_ARM * UPPER_ARM - a * a, 0));
-    const pole = arm.pole.clone();
-    pole.addScaledVector(dir, -pole.dot(dir));
-    if (pole.lengthSq() < 1e-6) pole.set(0, -1, 0);
-    pole.normalize();
-    const elbow = s.clone().addScaledVector(dir, a).addScaledVector(pole, h);
+    const basePole = arm.pole.clone();
+    basePole.addScaledVector(dir, -basePole.dot(dir));
+    if (basePole.lengthSq() < 1e-6) basePole.set(0, -1, 0);
+    basePole.normalize();
 
+    const elbowFor = (angle: number): THREE.Vector3 =>
+      s
+        .clone()
+        .addScaledVector(dir, a)
+        .addScaledVector(basePole.clone().applyAxisAngle(dir, angle), h);
+
+    // which way around the axis lifts the elbow?
+    const sign = basePole.clone().applyAxisAngle(dir, 1).y >= basePole.clone().applyAxisAngle(dir, -1).y ? 1 : -1;
+    let needed = 0;
+    for (let k = 0; k <= 15; k++) {
+      const angle = sign * k * 0.2;
+      const e = elbowFor(angle);
+      if (!this.segmentHits(s, e, 0.12, 1) && !this.segmentHits(e, hand, 0, 0.8)) {
+        needed = angle;
+        break;
+      }
+    }
+    arm.phi += (needed - arm.phi) * Math.min(1, dt * 8);
+
+    const elbow = elbowFor(arm.phi);
     this.placeLimb(arm.upper, s, elbow);
     this.placeLimb(arm.fore, elbow, hand);
     arm.elbow.position.copy(elbow);
     arm.hand.position.copy(hand);
+  }
+
+  private pointHitsObstacle(p: THREE.Vector3): boolean {
+    for (const box of OBSTACLES) {
+      if (
+        p.x > box.min.x && p.x < box.max.x &&
+        p.y > box.min.y && p.y < box.max.y &&
+        p.z > box.min.z && p.z < box.max.z
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private segmentHits(from: THREE.Vector3, to: THREE.Vector3, t0: number, t1: number): boolean {
+    const steps = 10;
+    for (let i = 0; i <= steps; i++) {
+      this.tmp.lerpVectors(from, to, t0 + ((t1 - t0) * i) / steps);
+      if (this.pointHitsObstacle(this.tmp)) return true;
+    }
+    return false;
   }
 
   private placeLimb(mesh: THREE.Mesh, from: THREE.Vector3, to: THREE.Vector3): void {
