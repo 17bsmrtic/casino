@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createDealer, createStaticArm, createTableShell } from '../shared/casino-look';
 import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
+import { PokerTableView } from './poker-table-view';
+import { createPokerGame } from './poker/poker-factory';
+import { IPokerGame, MAX_BUY_IN, MIN_BUY_IN, PlayerAction, PokerEvents } from './poker/poker-types';
 
 /* -------------------------------------------------------------------------- */
 /*  Public API                                                                */
@@ -14,7 +17,17 @@ export interface FloorCallbacks {
   onLock(locked: boolean): void;
   /** Called when a finger first touches the view (touch screens never lock the pointer). */
   onTouch?(): void;
+  /** Poker table events for the HUD (every callback arrives from the render loop, outside Angular's zone). */
+  poker?: PokerUiCallbacks;
 }
+
+/** The game's own events, plus the moment the player sits down at or leaves the poker table. */
+export interface PokerUiCallbacks extends PokerEvents {
+  /** True once the camera has settled into the chair (show the buy-in); false when the player has left the seat. */
+  seated(on: boolean): void;
+}
+
+export type FloorTarget = 'blackjack' | 'fruit' | 'poker';
 
 /* -------------------------------------------------------------------------- */
 /*  World constants (metres; the floor is y = 0)                              */
@@ -33,6 +46,12 @@ const DEALER_POS = new THREE.Vector3(0, 0, -7.2);
 const SIT_POS = new THREE.Vector3(0, 1.3, -4.6);
 const FRUIT_POS = new THREE.Vector3(-4.0, 0, -6.3); // the fruit wheel station, left of the blackjack table
 const FRUIT_VIEW = new THREE.Vector3(-4.0, 1.7, -3.4);
+
+/** Seated at the poker table: eye height, and how far behind the chair centre (towards the doorway) the eyes sit. */
+const POKER_EYE_Y = 1.25;
+const POKER_EYE_BACK = 0.07;
+/** Where the player lands when standing up: behind the chair, facing the table. */
+const POKER_STAND_BACK = 1.3;
 
 const UPPER_ARM = 0.34;
 const FORE_ARM = 0.36;
@@ -128,8 +147,19 @@ export class CasinoFloorScene {
     pitchTo: number;
     done: () => void;
   } | null = null;
-  private target: 'blackjack' | 'fruit' | null = null;
+  private target: FloorTarget | null = null;
   private fruit?: FruitStation;
+
+  // poker
+  private pokerView?: PokerTableView;
+  /** Table-local to world offset and the player's chair, filled in by buildPokerRoom. */
+  private pokerSeat = { x: 0, z: 0 };
+  /** The player is in the poker chair (camera locked to it, walking disabled). */
+  private seated = false;
+  private game: IPokerGame | null = null;
+  private gameToken = 0;
+  /** game.sitDown() has been called, so there are chips at the table to cash out. */
+  private satDown = false;
 
   // moving props
   private readonly slotScreens: THREE.MeshStandardMaterial[] = [];
@@ -211,7 +241,12 @@ export class CasinoFloorScene {
 
   /** True when the player is standing at a table or station they can use. */
   canInteract(): boolean {
-    return this.prompt !== null && this.target !== null && !this.sit;
+    return this.prompt !== null && this.target !== null && !this.sit && !this.seated;
+  }
+
+  /** What E would do right now (the component skips the page fade for 'poker', which stays in this scene). */
+  interactTarget(): FloorTarget | null {
+    return this.canInteract() ? this.target : null;
   }
 
   /**
@@ -228,6 +263,10 @@ export class CasinoFloorScene {
     this.prompt = null;
     this.target = null;
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
+    if (target === 'poker') {
+      this.sitAtPoker();
+      return null;
+    }
     const seated = target === 'blackjack';
     await new Promise<void>((done) => {
       this.sit = {
@@ -244,6 +283,173 @@ export class CasinoFloorScene {
     return seated ? '/blackjack-3d' : '/fruit-wheel';
   }
 
+  /* ---------------------------------------------------------------------- */
+  /*  Poker table                                                           */
+  /* ---------------------------------------------------------------------- */
+
+  /** True while the player sits in the poker chair (from the moment the camera arrives until they stand up). */
+  isSeatedAtPoker(): boolean {
+    return this.seated;
+  }
+
+  /** Smallest and largest buy-in the table accepts. */
+  pokerLimits(): { min: number; max: number } {
+    return { min: this.game?.minBuyIn ?? MIN_BUY_IN, max: this.game?.maxBuyIn ?? MAX_BUY_IN };
+  }
+
+  /**
+   * The player takes the chair with `buyIn` chips (the caller has already taken them out of the wallet).
+   * Returns false, and the caller must refund, when the game refused the amount.
+   */
+  pokerSitDown(buyIn: number): boolean {
+    if (!this.game || !this.seated || this.satDown) return false;
+    try {
+      this.game.sitDown(buyIn);
+    } catch (error) {
+      console.error('The poker game refused the buy-in', error);
+      return false;
+    }
+    this.satDown = true;
+    return true;
+  }
+
+  /** The player's decision. Only meaningful while the HUD says it is their turn. */
+  pokerAct(action: PlayerAction): void {
+    if (this.game && this.satDown) this.game.playerAct(action);
+  }
+
+  /** Buys back in after busting. Returns false, and the caller must refund, when the game refused it. */
+  pokerRebuy(buyIn: number): boolean {
+    if (!this.game || !this.satDown) return false;
+    try {
+      this.game.rebuy(buyIn);
+    } catch (error) {
+      console.error('The poker game refused the rebuy', error);
+      return false;
+    }
+    return true;
+  }
+
+  /** Leaves the chair: the camera walks back behind it. Returns the chips to credit to the wallet. */
+  pokerStandUp(): number {
+    if (!this.seated) return 0;
+    const chips = this.releaseGame();
+    this.seated = false;
+    this.keys.clear();
+    this.touchMove.set(0, 0);
+    this.dragging = false;
+    this.sit = {
+      t: 0,
+      from: this.pos.clone(),
+      to: v3(this.pokerSeat.x, EYE_HEIGHT, this.pokerSeat.z + POKER_STAND_BACK),
+      yaw: this.yaw,
+      pitch: this.pitch,
+      yawTo: 0,
+      pitchTo: -0.04,
+      done: () => {
+        this.sit = null;
+      },
+    };
+    this.cb.poker?.seated(false);
+    return chips;
+  }
+
+  /**
+   * For when the page is torn down while the player is still at the table: ends the game and returns the
+   * chips to credit to the wallet (0 when nothing is left). Safe to call more than once.
+   */
+  pokerCashOut(): number {
+    return this.releaseGame();
+  }
+
+  private sitAtPoker(): void {
+    const seat = this.pokerSeat;
+    this.sit = {
+      t: 0,
+      from: this.pos.clone(),
+      to: v3(seat.x, POKER_EYE_Y, seat.z + POKER_EYE_BACK),
+      yaw: this.yaw,
+      pitch: this.pitch,
+      yawTo: 0,
+      pitchTo: -0.2,
+      done: () => this.onSeatedAtPoker(),
+    };
+  }
+
+  private onSeatedAtPoker(): void {
+    this.sit = null;
+    this.seated = true;
+    this.satDown = false;
+    this.yaw = 0;
+    this.pitch = -0.2;
+    this.startGame();
+    this.cb.poker?.seated(true);
+    this.pokerView?.onDealer('Welcome to the table! How much would you like to buy in for?');
+  }
+
+  /** Creates the game and wires its events to the 3D table and the HUD. Events of a finished game are ignored. */
+  private startGame(): void {
+    this.gameToken++;
+    const token = this.gameToken;
+    const live = () => token === this.gameToken && !this.disposed;
+    const ui = this.cb.poker;
+    const events: PokerEvents = {
+      snapshot: (s) => {
+        if (!live()) return;
+        this.pokerView?.applySnapshot(s);
+        ui?.snapshot(s);
+      },
+      action: (seat, record, text) => {
+        if (!live()) return;
+        this.pokerView?.onAction(seat, record, text);
+        ui?.action(seat, record, text);
+      },
+      dealer: (text) => {
+        if (!live()) return;
+        this.pokerView?.onDealer(text);
+        ui?.dealer(text);
+      },
+      board: (street, cards) => {
+        if (!live()) return;
+        this.pokerView?.onBoard(street, cards);
+        ui?.board(street, cards);
+      },
+      dealt: (button, handNumber) => {
+        if (!live()) return;
+        ui?.dealt(button, handNumber);
+      },
+      handComplete: (winners, showdown) => {
+        if (!live()) return;
+        this.pokerView?.onHandComplete(winners, showdown);
+        ui?.handComplete(winners, showdown);
+      },
+      busted: () => {
+        if (!live()) return;
+        ui?.busted();
+      },
+    };
+    this.game = createPokerGame(events);
+  }
+
+  /** Stops listening to the game, cashes the player out of it and puts the table back to its idle look. */
+  private releaseGame(): number {
+    const game = this.game;
+    this.gameToken++;
+    this.game = null;
+    let chips = 0;
+    if (game) {
+      try {
+        if (this.satDown) chips = game.standUp();
+      } catch (error) {
+        console.error('Standing up from the poker table failed', error);
+      }
+      game.dispose();
+    }
+    this.satDown = false;
+    this.pokerView?.reset();
+    return Math.max(0, Math.floor(chips));
+  }
+
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
@@ -257,6 +463,10 @@ export class CasinoFloorScene {
     document.removeEventListener('mousemove', this.onMouseMove);
     document.removeEventListener('pointerlockchange', this.onLockChange);
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.gameToken++;
+    this.game?.dispose();
+    this.game = null;
+    this.pokerView?.dispose();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) obj.geometry.dispose();
     });
@@ -270,6 +480,8 @@ export class CasinoFloorScene {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // typing in a HUD field (buy-in, raise amount) must neither walk nor be swallowed
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     this.keys.add(e.code);
   };
@@ -291,7 +503,7 @@ export class CasinoFloorScene {
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.locked || this.sit) return;
+    if (!this.locked || this.sit || this.seated) return;
     this.yaw -= e.movementX * 0.0022;
     this.pitch = clamp(this.pitch - e.movementY * 0.0022, -1.2, 1.2);
   };
@@ -301,13 +513,15 @@ export class CasinoFloorScene {
     if (e.pointerType === 'touch') {
       this.cb.onTouch?.();
       const rect = this.canvas.getBoundingClientRect();
-      const role = e.clientX - rect.left < rect.width / 2 ? 'move' : 'look';
+      const role = this.seated || e.clientX - rect.left >= rect.width / 2 ? 'look' : 'move';
       this.touches.set(e.pointerId, { role, x: e.clientX, y: e.clientY });
       return;
     }
     this.dragging = true;
     this.lastX = e.clientX;
     this.lastY = e.clientY;
+    // seated, the pointer stays free so the HUD buttons remain clickable; dragging still looks around
+    if (this.seated) return;
     try {
       const request = this.canvas.requestPointerLock() as unknown;
       if (request instanceof Promise) request.catch(() => undefined);
@@ -361,6 +575,7 @@ export class CasinoFloorScene {
     this.stepPlayer(dt);
     this.stepDealer(dt);
     this.stepProps();
+    this.pokerView?.update(dt);
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -376,6 +591,12 @@ export class CasinoFloorScene {
         this.sit.done = () => undefined;
         done();
       }
+    } else if (this.seated) {
+      // seated at the poker table: the camera stays in the chair and only the view can turn
+      this.pos.set(this.pokerSeat.x, POKER_EYE_Y, this.pokerSeat.z + POKER_EYE_BACK);
+      this.yaw = clamp(this.yaw, -1.3, 1.3);
+      this.pitch = clamp(this.pitch, -1.0, 0.35);
+      this.bobPhase *= 0.9;
     } else {
       this.movePlayer(dt);
       this.updatePrompt();
@@ -421,13 +642,21 @@ export class CasinoFloorScene {
 
   private updatePrompt(): void {
     let text: string | null = null;
-    let target: 'blackjack' | 'fruit' | null = null;
+    let target: FloorTarget | null = null;
     if (Math.abs(this.pos.x - SEAT_POS.x) < 1.4 && Math.abs(this.pos.z - SEAT_POS.z) < 1.3) {
       text = 'Press E to sit down and play blackjack';
       target = 'blackjack';
     } else if (Math.abs(this.pos.x - FRUIT_POS.x) < 1.4 && Math.abs(this.pos.z - (FRUIT_POS.z + 1.9)) < 0.9) {
       text = 'Press E to play the fruit wheel';
       target = 'fruit';
+    } else if (
+      this.pokerView &&
+      Math.abs(this.pos.x - this.pokerSeat.x) < 1.3 &&
+      this.pos.z - this.pokerSeat.z > 0.4 &&
+      this.pos.z - this.pokerSeat.z < 2.1
+    ) {
+      text = 'Press E to sit at the poker table';
+      target = 'poker';
     }
     this.target = target;
     if (text !== this.prompt) {
@@ -1540,7 +1769,7 @@ export class CasinoFloorScene {
     fg.font = '700 52px Georgia, serif';
     fg.fillText("TEXAS HOLD'EM", 512, 420);
     fg.font = '400 28px Georgia, serif';
-    fg.fillText('BLINDS 10 / 20', 512, 468);
+    fg.fillText('BLINDS 1 / 2', 512, 468);
     fg.lineWidth = 3;
     for (let i = 0; i < 5; i++) fg.strokeRect(512 + (i - 2) * 40.5 - 15, 262, 30, 42);
     const felt = this.add(
@@ -1558,58 +1787,10 @@ export class CasinoFloorScene {
       this.add(new THREE.CylinderGeometry(0.36, 0.4, 0.05, 20), brass, table).position.set(side * 1.0, 0.025, 0);
     }
 
-    // community cards on the felt
-    const faces: Array<[string, string, string]> = [
-      ['A', '♠', '#101010'],
-      ['K', '♦', '#b3122f'],
-      ['Q', '♠', '#101010'],
-      ['J', '♥', '#b3122f'],
-      ['10', '♣', '#101010'],
-    ];
-    faces.forEach(([rank, suit, color], i) => {
-      const [cvs, cx2] = makeCanvas(128, 180);
-      cx2.fillStyle = '#fbf8ee';
-      cx2.fillRect(0, 0, 128, 180);
-      cx2.strokeStyle = '#c9c3b0';
-      cx2.lineWidth = 4;
-      cx2.strokeRect(2, 2, 124, 176);
-      cx2.fillStyle = color;
-      cx2.textAlign = 'center';
-      cx2.textBaseline = 'middle';
-      cx2.font = '700 46px Georgia, serif';
-      cx2.fillText(rank, 28, 34);
-      cx2.font = '40px Georgia, serif';
-      cx2.fillText(suit, 28, 76);
-      cx2.font = '84px Georgia, serif';
-      cx2.fillText(suit, 64, 112);
-      const card = this.add(
-        new THREE.PlaneGeometry(0.1, 0.14),
-        this.own(new THREE.MeshStandardMaterial({ map: this.texture(cvs), roughness: 0.6 })),
-        table,
-        false,
-      );
-      card.rotation.x = -Math.PI / 2;
-      card.rotation.z = (i - 2) * 0.03;
-      card.position.set((i - 2) * 0.15, TOP + 0.007, 0.06);
-    });
-    // dealer button, deck and a pot of chips
-    this.add(new THREE.CylinderGeometry(0.04, 0.04, 0.012, 20), this.std('#f4f0e2', 0.4), table, false).position.set(0.9, TOP + 0.008, -0.35);
-    this.add(new THREE.BoxGeometry(0.065, 0.025, 0.09), this.std('#7a1d2e', 0.5), table, false).position.set(-0.75, TOP + 0.016, -0.3);
-    const chipCols = ['#a50f2c', '#1f3b63', '#16191a', '#2f7d4a', '#d2a94f'].map((c) => this.std(c, 0.4));
-    const chipGeo = this.own(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 18));
-    const stack = (x: number, z: number, n: number, mat: THREE.Material) => {
-      for (let k = 0; k < n; k++) {
-        const c = new THREE.Mesh(chipGeo, mat);
-        c.position.set(x, TOP + 0.009 + k * 0.0085, z);
-        table.add(c);
-      }
-    };
-    stack(-0.06, 0.34, 7, chipCols[0]);
-    stack(0.0, 0.34, 5, chipCols[1]);
-    stack(0.06, 0.34, 4, chipCols[3]);
-    stack(0.03, 0.4, 3, chipCols[4]);
+    // The community cards, hole cards, chips, pot, deck and dealer button are no longer static decoration:
+    // PokerTableView (below) builds and animates them from the live game state.
 
-    // chairs and each player's chips
+    // chairs
     const leather = this.std('#5a1220', 0.6);
     const darkMetal = this.std('#1a1a1a', 0.35, 0.7);
     for (let i = 0; i < 9; i++) {
@@ -1626,21 +1807,6 @@ export class CasinoFloorScene {
       const back = this.add(new THREE.BoxGeometry(0.4, 0.34, 0.06), leather, chair);
       back.position.set(0, 0.82, -0.2);
       back.rotation.x = -0.08;
-      // chips in front of the seat
-      const px = sx * (A - 0.5);
-      const pz = sz * (B - 0.35);
-      const cnt = 3 + ((i * 5) % 5);
-      stack(px - 0.05, pz, cnt, chipCols[i % 5]);
-      stack(px + 0.02, pz + 0.01, 2 + (i % 3), chipCols[(i + 2) % 5]);
-      // two face-down cards for most seats
-      if (i % 4 !== 3) {
-        for (const o of [-0.05, 0.05]) {
-          const c = this.add(new THREE.PlaneGeometry(0.063, 0.088), this.std('#7a1d2e', 0.6), table, false);
-          c.rotation.x = -Math.PI / 2;
-          c.rotation.z = o * 3;
-          c.position.set(sx * (A - 0.9) + o * -sz * 1.2, TOP + 0.006, sz * (B - 0.65) + o * sx * 1.2);
-        }
-      }
     }
 
     // the dealer stands on the far side, facing the players
@@ -1664,6 +1830,11 @@ export class CasinoFloorScene {
     this.buildFox(table);
     this.buildWhale(table);
     this.buildFish(table);
+
+    // the live game: cards, chips, button, glow and speech bubbles (idle decoration until the player sits down)
+    this.pokerView = new PokerTableView(table, { A, B, TOP }, this.renderer.capabilities.getMaxAnisotropy());
+    // the player's chair (chair 4, theta = 90 degrees) in world coordinates
+    this.pokerSeat = { x: cx, z: cz + (B + 0.55) };
 
     // lighting: two pendant lamps and a soft point light
     const shadeMat = this.std('#12372a', 0.4, 0.3);

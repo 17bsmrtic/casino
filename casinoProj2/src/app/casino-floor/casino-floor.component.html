@@ -2,7 +2,7 @@
   <canvas
     #canvas
     role="img"
-    aria-label="First-person view of a casino floor with slot machines, a blackjack table and a fruit wheel"
+    aria-label="First-person view of a casino floor with slot machines, a blackjack table, a fruit wheel and a poker room"
   ></canvas>
 
   @if (failed()) {
@@ -15,10 +15,22 @@
 
   <header class="hud top">
     <a class="back" routerLink="/">All games</a>
-    <p class="bank" aria-label="Your chips"><span class="bank-icon" aria-hidden="true"></span><strong>{{ wallet.bankroll() | number }}</strong> chips</p>
+    <p class="bank" aria-label="Your chips">
+      <span class="bank-icon" aria-hidden="true"></span><strong>{{ wallet.bankroll() | number }}</strong> chips
+      @if (pokerStage() === 'play' || pokerStage() === 'busted') {
+        <span class="bank-table" aria-label="Chips in front of you at the table">
+          &middot; at table <strong>{{ tableStack() | number }}</strong>
+        </span>
+      }
+    </p>
+    @if (seated()) {
+      <button type="button" class="standup" (click)="standUp()">Stand up</button>
+    }
   </header>
 
-  <div class="crosshair" aria-hidden="true"></div>
+  @if (!seated()) {
+    <div class="crosshair" aria-hidden="true"></div>
+  }
 
   @if (showHelp() && !failed()) {
     <aside class="help" aria-label="Controls">
@@ -29,9 +41,168 @@
         <li><b>Shift</b> to run</li>
         <li><b>E</b> to interact</li>
       </ul>
-      <p>Head for the BLACKJACK sign at the back of the room, or the fruit wheel to its left. On a touch screen, drag on the left half to walk and on the right half to look.</p>
+      <p>Head for the BLACKJACK sign at the back of the room, or the fruit wheel to its left. For Texas Hold'em, go through the POKER ROOM doorway on the right and take the empty chair facing the door. On a touch screen, drag on the left half to walk and on the right half to look.</p>
       <button type="button" class="btn primary got-it" (click)="closeHelp()">Got it</button>
     </aside>
+  }
+
+  @if (pokerStage() === 'play' || pokerStage() === 'busted') {
+    <section class="table-hud" aria-label="Table status">
+      <p class="message" aria-live="polite">{{ message() }}</p>
+      @if (waitingFor(); as who) {
+        <p class="waiting">
+          Waiting for {{ who }}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        </p>
+      }
+      <div class="board" aria-label="Community cards">
+        @for (c of boardSlots(); track $index) {
+          @if (c) {
+            <div class="pcard" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></div>
+          } @else {
+            <div class="pcard ghost"></div>
+          }
+        }
+      </div>
+      <p class="meta">
+        <span>Pot <strong>{{ pot() | number }}</strong></span>
+        <span class="street">{{ streetLabel() }}</span>
+      </p>
+    </section>
+
+    <aside class="log" aria-label="Recent actions">
+      <ul>
+        @for (line of log(); track line.id) {
+          <li [class.hand]="line.kind === 'hand'" [class.result]="line.kind === 'result'">
+            @if (line.who) {
+              <b>{{ line.who }}</b>
+            }
+            {{ line.text }}
+          </li>
+        }
+      </ul>
+    </aside>
+
+    <section class="player-hud" aria-label="Your hand">
+      <div class="status-row">
+        <div class="hole" aria-label="Your cards">
+          @for (c of holeCards(); track $index) {
+            <div class="pcard big" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></div>
+          }
+        </div>
+        <dl class="stats">
+          <div><dt>Your stack</dt><dd>{{ tableStack() | number }}</dd></div>
+          <div><dt>To call</dt><dd>{{ toCall() | number }}</dd></div>
+        </dl>
+      </div>
+
+      @if (myTurn()) {
+        <div class="actions" role="group" aria-label="Your move">
+          <div class="action-row">
+            <button type="button" class="act fold" (click)="fold()"><kbd>F</kbd> Fold</button>
+            <button type="button" class="act call" (click)="checkCall()"><kbd>C</kbd> {{ callLabel() }}</button>
+            @if (canRaise()) {
+              <button type="button" class="act raise" (click)="raise()"><kbd>R</kbd> {{ raiseLabel() }}</button>
+            }
+          </div>
+          @if (canRaise()) {
+            <div class="raise-panel">
+              <div class="sizes">
+                @for (z of sizes(); track z.label) {
+                  <button type="button" class="size" (click)="setRaise(z.to)">{{ z.label }}</button>
+                }
+              </div>
+              <div class="slider-row">
+                @if (raiseMax() > raiseMin()) {
+                  <input
+                    type="range"
+                    step="1"
+                    aria-label="Raise to"
+                    [min]="raiseMin()"
+                    [max]="raiseMax()"
+                    [value]="raiseTo()"
+                    (input)="onRaiseInput($event)"
+                    (change)="onRaiseChange($event)"
+                  />
+                }
+                <input
+                  type="number"
+                  class="num"
+                  step="1"
+                  inputmode="numeric"
+                  aria-label="Raise to amount"
+                  [min]="raiseMin()"
+                  [max]="raiseMax()"
+                  [value]="raiseTo()"
+                  (input)="onRaiseInput($event)"
+                  (change)="onRaiseChange($event)"
+                  (keydown.enter)="raise()"
+                />
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  @if (pokerStage() === 'buyin' || pokerStage() === 'busted') {
+    <section class="dialog" role="dialog" aria-labelledby="poker-dialog-title">
+      <p class="speaker">The dealer</p>
+      @if (pokerStage() === 'busted') {
+        <h2 id="poker-dialog-title">You're out of chips</h2>
+        <p>Buy back in to stay at the table ({{ minBuy() }} - {{ maxBuy() }} chips), or stand up.</p>
+      } @else {
+        <h2 id="poker-dialog-title">Welcome to the table!</h2>
+        <p>How much would you like to buy in for? ({{ minBuy() }} - {{ maxBuy() }} chips)</p>
+      }
+
+      @if (canBuyIn()) {
+        <div class="quick" role="group" aria-label="Quick amounts">
+          @for (amount of quickBuyIns; track amount) {
+            <button type="button" class="size" [disabled]="amount > maxAffordable()" (click)="setBuyIn(amount)">{{ amount }}</button>
+          }
+          <button type="button" class="size" (click)="setBuyIn(maxAffordable())">Max {{ maxAffordable() }}</button>
+        </div>
+        <div class="slider-row">
+          @if (maxAffordable() > minBuy()) {
+            <input
+              type="range"
+              step="1"
+              aria-label="Buy-in amount"
+              [min]="minBuy()"
+              [max]="maxAffordable()"
+              [value]="buyIn()"
+              (input)="onBuyInInput($event)"
+            />
+          }
+          <input
+            type="number"
+            class="num"
+            step="1"
+            inputmode="numeric"
+            aria-label="Buy-in amount in chips"
+            [min]="minBuy()"
+            [max]="maxAffordable()"
+            [value]="buyIn()"
+            (input)="onBuyInInput($event)"
+            (change)="tidyBuyIn()"
+            (keydown.enter)="confirmBuyIn()"
+          />
+        </div>
+      }
+      @if (buyInError(); as error) {
+        <p class="error" role="alert">{{ error }}</p>
+      }
+
+      <div class="dialog-actions">
+        @if (canBuyIn()) {
+          <button type="button" class="btn primary" [disabled]="!buyInValid()" (click)="confirmBuyIn()">
+            {{ pokerStage() === 'busted' ? 'Rebuy' : 'Sit down' }} with {{ buyInValid() ? buyIn() : '...' }}
+          </button>
+        }
+        <button type="button" class="btn ghost" (click)="standUp()">Stand up</button>
+      </div>
+    </section>
   }
 
   <footer class="hud bottom">
