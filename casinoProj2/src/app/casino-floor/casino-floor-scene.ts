@@ -1450,6 +1450,21 @@ export class CasinoFloorScene {
     wall(rx0, cz, 0.2, rz1 - rz0);
     wall((rx0 + cx - doorHalf) / 2, rz1, cx - doorHalf - rx0, 0.2);
     wall((cx + doorHalf + rx1) / 2, rz1, rx1 - cx - doorHalf, 0.2);
+    // line the casino's own back and east walls inside the room so every wall in here matches
+    {
+      const lenX = rx1 - rx0;
+      const lenZ = rz1 - rz0;
+      const backZ = ROOM.backZ;
+      const eastX = ROOM.halfW;
+      const back = this.add(new THREE.BoxGeometry(lenX, H, 0.06), wallMat, this.scene, false);
+      back.position.set(cx, H / 2, backZ + 0.03);
+      this.add(new THREE.BoxGeometry(lenX, 1.1, 0.05), mahogany, this.scene, false).position.set(cx, 0.55, backZ + 0.085);
+      this.add(new THREE.BoxGeometry(lenX, 0.05, 0.08), brass, this.scene, false).position.set(cx, 1.12, backZ + 0.1);
+      const east = this.add(new THREE.BoxGeometry(0.06, H, lenZ), wallMat, this.scene, false);
+      east.position.set(eastX - 0.03, H / 2, cz);
+      this.add(new THREE.BoxGeometry(0.05, 1.1, lenZ), mahogany, this.scene, false).position.set(eastX - 0.085, 0.55, cz);
+      this.add(new THREE.BoxGeometry(0.08, 0.05, lenZ), brass, this.scene, false).position.set(eastX - 0.1, 1.12, cz);
+    }
     // lintel and sign over the doorway
     const lintelH = H - 2.9;
     const lintel = this.add(new THREE.BoxGeometry(doorHalf * 2 + 0.01, lintelH, 0.2), wallMat, this.scene, false);
