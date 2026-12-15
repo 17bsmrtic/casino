@@ -1,0 +1,86 @@
+<div class="stage" #stage>
+  <canvas #canvas role="img" aria-label="3D fruit wheel with a dealer and a betting table"></canvas>
+
+  @if (failed()) {
+    <div class="fallback">
+      <h2>The 3D wheel could not start</h2>
+      <p>Your browser or graphics driver did not give the page WebGL.</p>
+      <a class="btn primary" routerLink="/">Back to the menu</a>
+    </div>
+  }
+
+  <header class="hud top">
+    <div class="title">
+      <a class="back" routerLink="/">All games</a>
+      <a class="back" routerLink="/casino-floor">Casino floor</a>
+      <h1>Fruit wheel</h1>
+    </div>
+    <p class="bank"><strong>{{ game.bankroll() | number }}</strong> chips</p>
+  </header>
+
+  @if (game.totalBet() > 0) {
+    <aside class="totals" aria-live="polite">
+      <p class="bet"><span>Bet</span> {{ game.totalBet() | number }}</p>
+    </aside>
+  }
+
+  <section class="fruits" aria-label="Bet on a fruit">
+    @for (fruit of fruits; track fruit.id) {
+      <button
+        type="button"
+        class="fruit"
+        [style.--fruit]="fruit.color"
+        [disabled]="game.phase() === 'spinning' || game.bankroll() < selected()"
+        [attr.aria-label]="'Bet ' + selected() + ' on ' + fruit.name + ', pays ' + fruit.payout + ' to 1'"
+        (click)="bet(fruit)"
+      >
+        <span class="emoji" aria-hidden="true">{{ fruit.emoji }}</span>
+        <span class="name">{{ fruit.name }}</span>
+        <span class="pays">{{ fruit.payout }} to 1</span>
+        <span class="odds">{{ fruit.count }} of {{ segments }}</span>
+        @if (game.bets()[fruit.id] > 0) {
+          <span class="staked">{{ game.bets()[fruit.id] | number }}</span>
+        }
+      </button>
+    }
+  </section>
+
+  <footer class="hud bottom">
+    <p class="status" aria-live="polite" [attr.data-result]="game.phase() === 'settled' ? (game.lastNet() > 0 ? 'win' : 'lose') : null">
+      {{ game.message() }}
+    </p>
+
+
+    <section class="controls" aria-label="Chips and actions">
+      @if (game.broke()) {
+        <button type="button" class="btn primary" (click)="game.restart()">Restart with 1,000 chips</button>
+      } @else {
+        <div class="chips">
+          @for (value of chips; track value) {
+            <button
+              type="button"
+              class="chip"
+              [attr.data-value]="value"
+              [class.selected]="selected() === value"
+              [disabled]="game.phase() === 'spinning' || game.bankroll() < value"
+              [attr.aria-pressed]="selected() === value"
+              [attr.aria-label]="'Use ' + value + ' chips'"
+              (click)="selected.set(value)"
+            >
+              {{ value }}
+            </button>
+          }
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" [disabled]="game.phase() === 'spinning' || game.totalBet() === 0" (click)="game.clearBets()">
+            Clear bets
+          </button>
+          @if (game.canRebet()) {
+            <button type="button" class="btn" (click)="game.rebet()">Repeat last bets</button>
+          }
+          <button type="button" class="btn primary" [disabled]="!game.canSpin()" (click)="spin()">Spin</button>
+        </div>
+      }
+    </section>
+  </footer>
+</div>

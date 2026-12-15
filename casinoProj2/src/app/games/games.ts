@@ -16,7 +16,7 @@ export const GAMES: readonly CasinoGame[] = [
   {
     id: 'casino-floor',
     name: 'Casino floor',
-    description: 'Walk around the casino in first person and sit down at the blackjack table.',
+    description: 'Walk around the casino in first person, then sit at the blackjack table or try the fruit wheel.',
     emblem: '♦',
     path: 'casino-floor',
   },
@@ -26,6 +26,13 @@ export const GAMES: readonly CasinoGame[] = [
     description: 'Sit at a 3D table and play against a live dealer. Blackjack pays 3 to 2.',
     emblem: '♠',
     path: 'blackjack-3d',
+  },
+  {
+    id: 'fruit-wheel',
+    name: 'Fruit wheel',
+    description: 'Bet on a fruit and spin the big wheel. The rarer the fruit, the bigger the payout.',
+    emblem: '🍒',
+    path: 'fruit-wheel',
   },
   {
     id: 'blackjack',

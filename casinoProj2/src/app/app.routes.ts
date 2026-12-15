@@ -16,6 +16,12 @@ export const routes: Routes = [
       import('./blackjack-3d/blackjack-3d.component').then((m) => m.Blackjack3dComponent),
   },
   {
+    path: 'fruit-wheel',
+    title: 'Fruit wheel',
+    loadComponent: () =>
+      import('./fruit-wheel/fruit-wheel.component').then((m) => m.FruitWheelComponent),
+  },
+  {
     path: 'blackjack',
     title: 'Blackjack',
     loadComponent: () =>

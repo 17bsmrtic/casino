@@ -116,7 +116,7 @@ function feltTextures(own: Own, aniso: number): { map: THREE.CanvasTexture; bump
     const x = i % 256;
     const y = (i / 256) | 0;
     const weave = (x % 4 < 2 ? 6 : 0) + (y % 4 < 2 ? 6 : 0);
-    const v = 205 + Math.random() * 38 + weave;
+    const v = 168 + Math.random() * 34 + weave;
     img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = Math.min(255, v);
     img.data[i * 4 + 3] = 255;
   }
@@ -142,7 +142,7 @@ export function createTableShell(own: Own, aniso = 8): TableShell {
 
   const { map, bump } = feltTextures(own, aniso);
   const felt = own(
-    new THREE.MeshStandardMaterial({ color: '#16573f', map, bumpMap: bump, bumpScale: 0.6, roughness: 1 }),
+    new THREE.MeshStandardMaterial({ color: '#0f4a35', map, bumpMap: bump, bumpScale: 0.6, roughness: 1 }),
   );
   const leather = own(
     new THREE.MeshPhysicalMaterial({
@@ -153,7 +153,9 @@ export function createTableShell(own: Own, aniso = 8): TableShell {
     }),
   );
   const brass = own(new THREE.MeshStandardMaterial({ color: '#d2a94f', roughness: 0.3, metalness: 0.9 }));
-  const dark = own(new THREE.MeshStandardMaterial({ color: '#16191a', roughness: 0.55 }));
+  const dark = own(
+    new THREE.MeshPhysicalMaterial({ color: '#1b1717', roughness: 0.4, clearcoat: 0.25, clearcoatRoughness: 0.5 }),
+  );
   const wood = own(new THREE.MeshStandardMaterial({ color: '#3a2418', roughness: 0.45 }));
 
   const ellipse = (a: number, b: number) => {
@@ -210,6 +212,8 @@ export function createTableShell(own: Own, aniso = 8): TableShell {
 
   // skirt, a brass plinth and the base plate
   slab(ellipse(1.42, 0.87), 0.68, 0.12, dark, 0.01, 2);
+  // brass band round the skirt
+  slab(ring(1.43, 0.88, 1.41, 0.86), 0.035, 0.42, brass);
   slab(ellipse(1.3, 0.78), 0.06, 0.06, brass);
   slab(ellipse(1.34, 0.82), 0.06, 0, dark);
 
@@ -377,4 +381,53 @@ export function createDealer(own: Own): DealerModel {
   });
 
   return { root, head, torso, eyes, brows, mouth, shirt, skin, headBaseY: 1.68, shoulder: { x: 0.23, y: 1.43 } };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Static arm pose                                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A posed, non-animated arm: shoulder -> elbow -> hand, solved once with two-bone IK.
+ * Coordinates are in the parent group's space. `pole` is the direction the elbow bends towards.
+ */
+export function createStaticArm(
+  own: Own,
+  shirt: THREE.Material,
+  skin: THREE.Material,
+  shoulder: THREE.Vector3,
+  hand: THREE.Vector3,
+  pole: THREE.Vector3,
+  upperLen = 0.34,
+  foreLen = 0.36,
+): THREE.Group {
+  const group = new THREE.Group();
+  const toHand = hand.clone().sub(shoulder);
+  const dist = Math.min(toHand.length(), (upperLen + foreLen) * 0.999);
+  const dir = toHand.clone().normalize();
+  const a = (upperLen * upperLen - foreLen * foreLen + dist * dist) / (2 * dist);
+  const h = Math.sqrt(Math.max(upperLen * upperLen - a * a, 0));
+  const side = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
+  const elbow = shoulder.clone().addScaledVector(dir, a).addScaledVector(side, h);
+  const end = shoulder.clone().addScaledVector(dir, dist);
+
+  const limb = (from: THREE.Vector3, to: THREE.Vector3, radius: number) => {
+    const length = from.distanceTo(to);
+    const m = new THREE.Mesh(own(new THREE.CylinderGeometry(radius, radius, 1, 14)), shirt);
+    m.position.copy(from).lerp(to, 0.5);
+    m.scale.set(1, length, 1);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), to.clone().sub(from).normalize());
+    m.castShadow = true;
+    group.add(m);
+  };
+  limb(shoulder, elbow, 0.045);
+  limb(elbow, end, 0.038);
+  const joint = new THREE.Mesh(own(new THREE.SphereGeometry(0.047, 14, 10)), shirt);
+  joint.position.copy(elbow);
+  group.add(joint);
+  const palm = new THREE.Mesh(own(new THREE.SphereGeometry(0.05, 16, 12)), skin);
+  palm.position.copy(end);
+  palm.castShadow = true;
+  group.add(palm);
+  return group;
 }

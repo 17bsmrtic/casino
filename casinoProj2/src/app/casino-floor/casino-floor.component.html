@@ -2,7 +2,7 @@
   <canvas
     #canvas
     role="img"
-    aria-label="First-person view of a casino floor with slot machines and a blackjack table"
+    aria-label="First-person view of a casino floor with slot machines, a blackjack table and a fruit wheel"
   ></canvas>
 
   @if (failed()) {
@@ -28,13 +28,13 @@
         <li><b>Shift</b> to run</li>
         <li><b>E</b> to interact</li>
       </ul>
-      <p>Head for the BLACKJACK sign at the back of the room. On a touch screen, drag on the left half to walk and on the right half to look.</p>
+      <p>Head for the BLACKJACK sign at the back of the room, or the fruit wheel to its left. On a touch screen, drag on the left half to walk and on the right half to look.</p>
     </aside>
   }
 
   <footer class="hud bottom">
     @if (prompt(); as text) {
-      <button type="button" class="prompt" (click)="sitDown()">
+      <button type="button" class="prompt" (click)="interact()">
         <kbd>E</kbd> {{ text.replace('Press E to ', '') }}
       </button>
     }

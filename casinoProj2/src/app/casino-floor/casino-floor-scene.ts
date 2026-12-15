@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createDealer, createTableShell } from '../shared/casino-look';
+import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
 
 /* -------------------------------------------------------------------------- */
 /*  Public API                                                                */
@@ -27,6 +28,8 @@ const TABLE_POS = new THREE.Vector3(0, 0, -6);
 const SEAT_POS = new THREE.Vector3(0, 0, -4.45);
 const DEALER_POS = new THREE.Vector3(0, 0, -7.2);
 const SIT_POS = new THREE.Vector3(0, 1.3, -4.6);
+const FRUIT_POS = new THREE.Vector3(-3.7, 0, -6.3); // the fruit wheel station, left of the blackjack table
+const FRUIT_VIEW = new THREE.Vector3(-3.7, 1.55, -3.9);
 
 const UPPER_ARM = 0.34;
 const FORE_ARM = 0.36;
@@ -112,7 +115,18 @@ export class CasinoFloorScene {
   private readonly touchMove = new THREE.Vector2();
   private readonly touches = new Map<number, { role: 'move' | 'look'; x: number; y: number }>();
   private prompt: string | null = null;
-  private sit: { t: number; from: THREE.Vector3; yaw: number; pitch: number; done: () => void } | null = null;
+  private sit: {
+    t: number;
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+    yaw: number;
+    pitch: number;
+    yawTo: number;
+    pitchTo: number;
+    done: () => void;
+  } | null = null;
+  private target: 'blackjack' | 'fruit' | null = null;
+  private fruit?: FruitStation;
 
   // moving props
   private readonly slotScreens: THREE.MeshStandardMaterial[] = [];
@@ -147,6 +161,7 @@ export class CasinoFloorScene {
     this.buildRoulette();
     this.buildBlackjackTable(TABLE_POS, 0, true);
     this.buildBlackjackTable(v3(6.8, 0, -5.2), -0.4, false);
+    this.buildFruitStation();
     this.buildDealer();
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -175,23 +190,39 @@ export class CasinoFloorScene {
     this.camera.updateProjectionMatrix();
   }
 
-  /** True when the player is standing close enough to sit at the table. */
-  canSit(): boolean {
-    return this.prompt !== null && !this.sit;
+  /** True when the player is standing at a table or station they can use. */
+  canInteract(): boolean {
+    return this.prompt !== null && this.target !== null && !this.sit;
   }
 
-  /** Walks the camera into the seat. Resolves when the player is seated. */
-  sitDown(): Promise<void> {
-    if (this.sit) return Promise.resolve();
+  /**
+   * Walks the camera up to whatever the player is standing at, then resolves with the route
+   * of the game to open (or null when nothing is in reach).
+   */
+  async interact(): Promise<string | null> {
+    const target = this.target;
+    if (!target || this.sit) return null;
     this.keys.clear();
     this.touchMove.set(0, 0);
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.cb.onPrompt(null);
     this.prompt = null;
+    this.target = null;
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
-    return new Promise((done) => {
-      this.sit = { t: 0, from: this.pos.clone(), yaw: this.yaw, pitch: this.pitch, done };
+    const seated = target === 'blackjack';
+    await new Promise<void>((done) => {
+      this.sit = {
+        t: 0,
+        from: this.pos.clone(),
+        to: seated ? SIT_POS : FRUIT_VIEW,
+        yaw: this.yaw,
+        pitch: this.pitch,
+        yawTo: 0,
+        pitchTo: seated ? -0.42 : 0.1,
+        done,
+      };
     });
+    return seated ? '/blackjack-3d' : '/fruit-wheel';
   }
 
   dispose(): void {
@@ -317,9 +348,9 @@ export class CasinoFloorScene {
     if (this.sit) {
       this.sit.t = Math.min(1, this.sit.t + dt / 1.1);
       const e = easeInOut(this.sit.t);
-      this.pos.lerpVectors(this.sit.from, SIT_POS, e);
-      this.yaw = THREE.MathUtils.lerp(this.sit.yaw, 0, e);
-      this.pitch = THREE.MathUtils.lerp(this.sit.pitch, -0.42, e);
+      this.pos.lerpVectors(this.sit.from, this.sit.to, e);
+      this.yaw = THREE.MathUtils.lerp(this.sit.yaw, this.sit.yawTo, e);
+      this.pitch = THREE.MathUtils.lerp(this.sit.pitch, this.sit.pitchTo, e);
       if (this.sit.t >= 1) {
         const done = this.sit.done;
         this.sit.done = () => undefined;
@@ -369,8 +400,16 @@ export class CasinoFloorScene {
   }
 
   private updatePrompt(): void {
-    const near = Math.abs(this.pos.x - SEAT_POS.x) < 1.4 && Math.abs(this.pos.z - SEAT_POS.z) < 1.3;
-    const text = near ? 'Press E to sit down and play blackjack' : null;
+    let text: string | null = null;
+    let target: 'blackjack' | 'fruit' | null = null;
+    if (Math.abs(this.pos.x - SEAT_POS.x) < 1.4 && Math.abs(this.pos.z - SEAT_POS.z) < 1.3) {
+      text = 'Press E to sit down and play blackjack';
+      target = 'blackjack';
+    } else if (Math.abs(this.pos.x - FRUIT_POS.x) < 1.4 && Math.abs(this.pos.z - (FRUIT_POS.z + 1.9)) < 0.9) {
+      text = 'Press E to play the fruit wheel';
+      target = 'fruit';
+    }
+    this.target = target;
     if (text !== this.prompt) {
       this.prompt = text;
       this.cb.onPrompt(text);
@@ -382,6 +421,10 @@ export class CasinoFloorScene {
       m.emissiveIntensity = 0.8 + 0.2 * Math.sin(this.time * 3 + i * 1.7);
     });
     if (this.roulette) this.roulette.rotation.y += 0.012;
+    if (this.fruit) {
+      this.fruit.wheel.rotation.z = -this.time * 0.25;
+      this.fruit.update(this.time, 'idle');
+    }
   }
 
   /* ---------------------------------------------------------------------- */
@@ -988,6 +1031,19 @@ export class CasinoFloorScene {
     const tex = this.texture(canvas);
     const face = this.own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }));
     return [edge, edge, face, face, edge, edge];
+  }
+
+  private buildFruitStation(): void {
+    const station = createFruitStation((o) => this.own(o), this.renderer.capabilities.getMaxAnisotropy());
+    station.group.position.copy(FRUIT_POS);
+    this.scene.add(station.group);
+    this.fruit = station;
+    // table, dealer and the two stand posts
+    this.colliders.push({ x: FRUIT_POS.x, z: FRUIT_POS.z + 0.35, hx: 1.25, hz: 0.6 });
+    this.colliders.push({ x: FRUIT_POS.x, z: FRUIT_POS.z - 0.32, hx: 0.4, hz: 0.3 });
+    for (const side of [-1, 1]) {
+      this.colliders.push({ x: FRUIT_POS.x + side * 1.0, z: FRUIT_POS.z - 1.0, hx: 0.2, hz: 0.5 });
+    }
   }
 
   private buildBlackjackTable(at: THREE.Vector3, rotY: number, hero: boolean): void {

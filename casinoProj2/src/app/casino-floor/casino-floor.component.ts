@@ -69,16 +69,17 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   protected onKey(event: KeyboardEvent): void {
-    if (event.code === 'KeyE') this.sitDown();
+    if (event.code === 'KeyE') this.interact();
     else if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown'].includes(event.code)) {
       this.showHelp.set(false);
     }
   }
 
-  protected async sitDown(): Promise<void> {
-    if (!this.scene?.canSit() || this.leaving()) return;
+  protected async interact(): Promise<void> {
+    if (!this.scene?.canInteract() || this.leaving()) return;
     this.leaving.set(true);
-    await this.scene.sitDown();
-    await this.zone.run(() => this.router.navigateByUrl('/blackjack-3d'));
+    const route = await this.scene.interact();
+    if (route) await this.zone.run(() => this.router.navigateByUrl(route));
+    else this.leaving.set(false);
   }
 }
