@@ -10,13 +10,15 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { DecimalPipe } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
+import { BlackjackService } from '../blackjack/blackjack.service';
 import { CasinoFloorScene } from './casino-floor-scene';
 
 @Component({
   selector: 'app-casino-floor',
   standalone: true,
-  imports: [RouterLink],
+  imports: [RouterLink, DecimalPipe],
   templateUrl: './casino-floor.component.html',
   styleUrl: './casino-floor.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -24,6 +26,7 @@ import { CasinoFloorScene } from './casino-floor-scene';
 export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   private readonly zone = inject(NgZone);
   private readonly router = inject(Router);
+  protected readonly wallet = inject(BlackjackService);
 
   @ViewChild('stage', { static: true }) private stage!: ElementRef<HTMLElement>;
   @ViewChild('canvas', { static: true }) private canvas!: ElementRef<HTMLCanvasElement>;

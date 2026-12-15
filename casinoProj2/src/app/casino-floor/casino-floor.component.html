@@ -15,6 +15,7 @@
 
   <header class="hud top">
     <a class="back" routerLink="/">All games</a>
+    <p class="bank" aria-label="Your chips"><span class="bank-icon" aria-hidden="true"></span><strong>{{ wallet.bankroll() | number }}</strong> chips</p>
   </header>
 
   <div class="crosshair" aria-hidden="true"></div>
