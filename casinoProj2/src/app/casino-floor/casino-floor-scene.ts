@@ -147,6 +147,8 @@ export class CasinoFloorScene {
   private guardHead?: THREE.Group;
   private pugHead?: THREE.Group;
   private glbHead?: THREE.Object3D;
+  private foxHead?: THREE.Object3D;
+  private foxHeadY = 0;
   private ember?: THREE.Mesh;
   private puffs: Array<{ s: THREE.Sprite; base: THREE.Vector3; rate: number; phase: number; rise: number; drift: number; size: number; max: number }> = [];
   private guardTorso?: THREE.Mesh;
@@ -435,6 +437,7 @@ export class CasinoFloorScene {
       this.pugHead.rotation.x = 0.1 + Math.sin(this.time * 0.9) * 0.015;
     }
     if (this.glbHead) this.glbHead.rotation.z = Math.sin(this.time * 0.4) * 0.04;
+    if (this.foxHead) this.foxHead.position.y = this.foxHeadY + Math.sin(this.time * 1.1) * 0.004;
     if (this.ember) {
       const glow = 0.8 + 0.2 * Math.sin(this.time * 2.2);
       this.ember.scale.setScalar(glow);
@@ -1635,6 +1638,7 @@ export class CasinoFloorScene {
     }
 
     this.buildPug(table, TOP, A, B);
+    this.buildFox(table);
 
     // lighting: two pendant lamps and a soft point light
     const shadeMat = this.std('#12372a', 0.4, 0.3);
@@ -1658,6 +1662,36 @@ export class CasinoFloorScene {
   }
 
   /** An old, grumpy pug in a cardigan, smoking at the poker table with a cup of coffee. */
+  /** The tall shady fox, made in Blender, sitting opposite the doorway. */
+  private buildFox(table: THREE.Group): void {
+    const A = 1.9;
+    const B = 1.0;
+    const th = -Math.PI / 2 + (6 * Math.PI) / 5;
+    const sx = Math.cos(th);
+    const sz = Math.sin(th);
+    const fox = new THREE.Group();
+    fox.position.set(sx * (A + 0.62) + sx * 0.05, 0.545, sz * (B + 0.55) + sz * 0.05);
+    fox.rotation.y = Math.atan2(-sx, -sz);
+    table.add(fox);
+    new GLTFLoader().load(
+      'assets/fox.glb',
+      (gltf) => {
+        gltf.scene.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+          if (o.name === 'F_Head') {
+            this.foxHead = o;
+            this.foxHeadY = o.position.y;
+          }
+        });
+        fox.add(gltf.scene);
+      },
+      undefined,
+      () => {
+        /* no fox if the model can't be loaded */
+      },
+    );
+  }
+
   private buildPug(table: THREE.Group, TOP: number, A: number, B: number): void {
     const fur = this.std('#c9a066', 0.9);
     const furOld = this.std('#b99565', 0.9);
