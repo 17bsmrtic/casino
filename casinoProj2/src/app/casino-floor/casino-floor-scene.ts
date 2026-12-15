@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createDealer, createStaticArm, createTableShell } from '../shared/casino-look';
 import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
 
@@ -144,6 +145,10 @@ export class CasinoFloorScene {
   private blinkIn = 3;
   private blinkLeft = 0;
   private guardHead?: THREE.Group;
+  private pugHead?: THREE.Group;
+  private glbHead?: THREE.Object3D;
+  private ember?: THREE.Mesh;
+  private puffs: Array<{ s: THREE.Sprite; base: THREE.Vector3; rate: number; phase: number; rise: number; drift: number; size: number; max: number }> = [];
   private guardTorso?: THREE.Mesh;
 
   constructor(
@@ -425,6 +430,25 @@ export class CasinoFloorScene {
   }
 
   private stepProps(): void {
+    if (this.pugHead) {
+      this.pugHead.rotation.z = Math.sin(this.time * 0.4) * 0.04;
+      this.pugHead.rotation.x = 0.1 + Math.sin(this.time * 0.9) * 0.015;
+    }
+    if (this.glbHead) this.glbHead.rotation.z = Math.sin(this.time * 0.4) * 0.04;
+    if (this.ember) {
+      const glow = 0.8 + 0.2 * Math.sin(this.time * 2.2);
+      this.ember.scale.setScalar(glow);
+    }
+    for (const p of this.puffs) {
+      const t = (this.time * p.rate + p.phase) % 1;
+      p.s.position.set(
+        p.base.x + Math.sin(this.time * 0.8 + p.phase * 9) * p.drift * t,
+        p.base.y + t * p.rise,
+        p.base.z + Math.cos(this.time * 0.6 + p.phase * 7) * p.drift * 0.6 * t,
+      );
+      p.s.scale.setScalar(p.size * (0.5 + t * 2.2));
+      (p.s.material as THREE.SpriteMaterial).opacity = Math.min(t * 6, 1) * (1 - t) * p.max;
+    }
     if (this.guardHead && this.guardTorso) {
       // slow breathing and a watchful scan of the room
       this.guardTorso.scale.y = 1 + Math.sin(this.time * 1.5) * 0.012;
@@ -1470,7 +1494,7 @@ export class CasinoFloorScene {
     apron.position.y = TOP - 0.17;
     const rail = this.add(ring(A + 0.2, B + 0.2, [A, B], 0.06, 0.03), this.std('#2a1013', 0.5, 0.05), table);
     rail.position.y = TOP;
-    this.add(ring(A, B, [A - 0.016, B - 0.016], 0.008, 0), brass, table, false).position.y = TOP + 0.062;
+    this.add(ring(A, B, [A - 0.016, B - 0.016], 0.008, 0), brass, table, false).position.y = TOP + 0.006;
 
     // felt, drawn on a canvas that matches the ellipse
     const [fc, fg] = makeCanvas(1024, 540);
@@ -1610,6 +1634,8 @@ export class CasinoFloorScene {
       );
     }
 
+    this.buildPug(table, TOP, A, B);
+
     // lighting: two pendant lamps and a soft point light
     const shadeMat = this.std('#12372a', 0.4, 0.3);
     const bulbMat = this.own(new THREE.MeshBasicMaterial({ color: '#ffe6b8' }));
@@ -1629,6 +1655,199 @@ export class CasinoFloorScene {
 
     // blocked: the table and chairs
     this.colliders.push({ x: cx, z: cz, hx: A + 0.8, hz: B + 0.75 });
+  }
+
+  /** An old, grumpy pug in a cardigan, smoking at the poker table with a cup of coffee. */
+  private buildPug(table: THREE.Group, TOP: number, A: number, B: number): void {
+    const fur = this.std('#c9a066', 0.9);
+    const furOld = this.std('#b99565', 0.9);
+    const dark = this.std('#2b211b', 0.85);
+    const muzzleMat = this.std('#3b322c', 0.9);
+    const grey = this.std('#8f8a82', 0.95);
+    const cardigan = this.std('#6a4630', 0.9);
+    const shirt = this.std('#e8dfc8', 0.8);
+    const white = this.std('#f2efe6', 0.35);
+    const eyeMat = this.own(new THREE.MeshStandardMaterial({ color: '#0e0c0b', roughness: 0.1, metalness: 0.3 }));
+
+    const SEAT_Y = 0.545;
+    const pug = new THREE.Group();
+    // sits in the first chair, to the dealer's left, and faces the middle of the table
+    const th = -Math.PI / 2 + Math.PI / 5;
+    const sx = Math.cos(th);
+    const sz = Math.sin(th);
+    pug.position.set(sx * (A + 0.62) + sx * 0.05, SEAT_Y, sz * (B + 0.55) + sz * 0.05);
+    pug.rotation.y = Math.atan2(-sx, -sz);
+    table.add(pug);
+    const put = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x: number, y: number, z: number) => {
+      const m = this.add(this.own(geo), mat, parent, false);
+      m.position.set(x, y, z);
+      return m;
+    };
+    const sph = (r: number) => new THREE.SphereGeometry(r, 20, 14);
+
+    // body: hunched, round belly in a brown cardigan over a shirt
+    const torso = put(new THREE.CapsuleGeometry(0.17, 0.2, 6, 16), cardigan, pug, 0, 0.36, 0.02);
+    torso.scale.set(1.2, 1, 0.9);
+    torso.rotation.x = 0.2;
+    const belly = put(sph(0.17), cardigan, pug, 0, 0.26, 0.1);
+    belly.scale.set(1.15, 0.95, 0.9);
+    put(new THREE.BoxGeometry(0.1, 0.3, 0.02), shirt, pug, 0, 0.36, 0.2).rotation.x = 0.2;
+    for (const y of [0.3, 0.2]) put(new THREE.SphereGeometry(0.012, 8, 6), dark, pug, 0, y, 0.205);
+    for (const side of [-1, 1]) {
+      const shoulder = put(sph(0.075), cardigan, pug, side * 0.2, 0.52, 0.07);
+      shoulder.scale.set(1, 0.9, 1);
+    }
+    put(new THREE.CylinderGeometry(0.075, 0.09, 0.1, 14), fur, pug, 0, 0.62, 0.09);
+
+    // short furry legs dangling off the chair
+    for (const side of [-1, 1]) {
+      const thigh = put(new THREE.CapsuleGeometry(0.055, 0.2, 4, 10), fur, pug, side * 0.1, 0.06, 0.15);
+      thigh.rotation.x = Math.PI / 2;
+      put(new THREE.CapsuleGeometry(0.045, 0.12, 4, 10), fur, pug, side * 0.1, -0.06, 0.28);
+      const paw = put(sph(0.05), dark, pug, side * 0.1, -0.17, 0.3);
+      paw.scale.set(1, 0.7, 1.3);
+    }
+
+    // head
+    const head = new THREE.Group();
+    head.position.set(0, 0.78, 0.13);
+    head.rotation.x = 0.1;
+    pug.add(head);
+    this.pugHead = head;
+    const skull = put(sph(0.15), fur, head, 0, 0, 0);
+    skull.scale.set(1.12, 0.98, 1.0);
+    const muzzle = put(sph(0.075), muzzleMat, head, 0, -0.055, 0.12);
+    muzzle.scale.set(1.25, 0.8, 0.8);
+    const frost = put(
+      sph(0.077),
+      this.own(new THREE.MeshStandardMaterial({ color: '#a9a39a', roughness: 1, transparent: true, opacity: 0.4 })),
+      head,
+      0,
+      -0.052,
+      0.123,
+    );
+    frost.scale.set(1.28, 0.82, 0.82);
+    const nose = put(sph(0.026), dark, head, 0, -0.022, 0.19);
+    nose.scale.set(1.4, 0.8, 0.7);
+    for (const jowl of [-1, 1]) {
+      const j = put(sph(0.046), furOld, head, jowl * 0.085, -0.075, 0.085);
+      j.scale.set(1, 1.1, 0.9);
+    }
+    // sleepy eyes with heavy lids, eye bags and grey brows
+    for (const side of [-1, 1]) {
+      put(sph(0.032), eyeMat, head, side * 0.066, 0.03, 0.12);
+      const lid = put(new THREE.SphereGeometry(0.036, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), fur, head, side * 0.066, 0.034, 0.121);
+      lid.rotation.x = 0.25;
+      const bag = put(sph(0.03), this.std('#8a6a4a', 1), head, side * 0.066, -0.003, 0.125);
+      bag.scale.set(1.25, 0.42, 0.5);
+      const brow = put(new THREE.BoxGeometry(0.07, 0.014, 0.025), grey, head, side * 0.068, 0.076, 0.13);
+      brow.rotation.z = side * 0.3;
+    }
+    // forehead wrinkles
+    for (const [y, z, r] of [[0.1, 0.125, 0.055], [0.118, 0.105, 0.045]] as Array<[number, number, number]>) {
+      const w = put(new THREE.TorusGeometry(r, 0.0035, 6, 18, Math.PI), this.std('#8d6c42', 1), head, 0, y, z);
+      w.rotation.x = -0.4;
+      w.scale.set(1.3, 0.5, 1);
+    }
+    // folded black ears
+    for (const side of [-1, 1]) {
+      const ear = put(sph(0.05), dark, head, side * 0.125, 0.09, -0.02);
+      ear.scale.set(0.45, 1, 0.8);
+      ear.rotation.z = side * 0.7;
+    }
+    // worn flat cap
+    const cap = put(new THREE.CylinderGeometry(0.15, 0.17, 0.05, 24), this.std('#59564e', 0.95), head, 0, 0.135, -0.015);
+    cap.rotation.x = -0.08;
+    put(new THREE.BoxGeometry(0.16, 0.012, 0.07), this.std('#4a4741', 0.95), head, 0, 0.115, 0.16).rotation.x = 0.1;
+    // grumpy mouth and the cigarette
+    put(new THREE.BoxGeometry(0.07, 0.008, 0.01), dark, head, -0.015, -0.098, 0.175).rotation.z = -0.15;
+    const cig = new THREE.Group();
+    cig.position.set(0.045, -0.088, 0.172);
+    cig.rotation.set(-0.12, 0.35, 0);
+    head.add(cig);
+    const cigBody = put(new THREE.CylinderGeometry(0.006, 0.006, 0.09, 8), white, cig, 0, 0, 0.045);
+    cigBody.rotation.x = Math.PI / 2;
+    const filter = put(new THREE.CylinderGeometry(0.0062, 0.0062, 0.03, 8), this.std('#c9863a', 0.6), cig, 0, 0, 0.012);
+    filter.rotation.x = Math.PI / 2;
+    const ember = put(sph(0.0085), this.own(new THREE.MeshBasicMaterial({ color: '#ff6a1f' })), cig, 0, 0, 0.092);
+    this.ember = ember;
+
+    // arms (cardigan sleeves, furry paws): one round the cup, one resting on the felt
+    const tableY = TOP - SEAT_Y;
+    for (const side of [-1, 1]) {
+      const hand = side === 1 ? v3(0.22, tableY + 0.045, 0.67) : v3(-0.18, tableY + 0.02, 0.6);
+      pug.add(
+        createStaticArm(
+          (o) => this.own(o),
+          cardigan,
+          fur,
+          v3(side * 0.2, 0.52, 0.07),
+          hand,
+          v3(side * 0.7, -0.5, -0.5),
+          0.33,
+          0.35,
+        ),
+      );
+    }
+
+    // the Blender-made pug model replaces the hand-built one as soon as it has loaded
+    const proceduralPug = [...pug.children];
+    new GLTFLoader().load(
+      'assets/pug.glb',
+      (gltf) => {
+        proceduralPug.forEach((c) => (c.visible = false));
+        this.pugHead = undefined;
+        gltf.scene.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+          if (o.name === 'Head') this.glbHead = o;
+        });
+        pug.add(gltf.scene);
+      },
+      undefined,
+      () => {
+        /* keep the hand-built pug if the model can't be loaded */
+      },
+    );
+
+    // the cup of coffee, on a saucer in front of him
+    const cupX = 0.15;
+    const cupZ = 0.67;
+    put(new THREE.CylinderGeometry(0.075, 0.075, 0.008, 24), white, pug, cupX, tableY + 0.004, cupZ);
+    const profile = [
+      [0, 0],
+      [0.04, 0],
+      [0.046, 0.005],
+      [0.046, 0.09],
+      [0.04, 0.09],
+      [0.04, 0.012],
+      [0, 0.012],
+    ].map(([x, y]) => new THREE.Vector2(x, y));
+    const mugMat = this.own(new THREE.MeshStandardMaterial({ color: '#f2efe6', roughness: 0.3, side: THREE.DoubleSide }));
+    put(new THREE.LatheGeometry(profile, 24), mugMat, pug, cupX, tableY + 0.008, cupZ);
+    put(new THREE.CircleGeometry(0.039, 20), this.own(new THREE.MeshStandardMaterial({ color: '#2a1408', roughness: 0.15 })), pug, cupX, tableY + 0.08, cupZ).rotation.x = -Math.PI / 2;
+    const handle = put(new THREE.TorusGeometry(0.024, 0.006, 8, 14, Math.PI), mugMat, pug, cupX + 0.046, tableY + 0.055, cupZ);
+    handle.rotation.z = -Math.PI / 2;
+
+    // drifting cigarette smoke and coffee steam
+    const [pc, pg] = makeCanvas(64, 64);
+    const grad = pg.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    pg.fillStyle = grad;
+    pg.fillRect(0, 0, 64, 64);
+    const puffTex = this.texture(pc);
+    const emberBase = v3(0.08, 0.71, 0.39);
+    const cupBase = v3(cupX, tableY + 0.1, cupZ);
+    const addPuff = (base: THREE.Vector3, color: string, n: number, rate: number, rise: number, drift: number, size: number, max: number) => {
+      for (let i = 0; i < n; i++) {
+        const mat = this.own(new THREE.SpriteMaterial({ map: puffTex, color, transparent: true, depthWrite: false, opacity: 0 }));
+        const s = new THREE.Sprite(mat);
+        pug.add(s);
+        this.puffs.push({ s, base, rate, phase: i / n, rise, drift, size, max });
+      }
+    };
+    addPuff(emberBase, '#d8d8d8', 10, 0.18, 0.6, 0.18, 0.05, 0.45);
+    addPuff(cupBase, '#ffffff', 6, 0.35, 0.22, 0.03, 0.03, 0.4);
   }
 
   private buildBlackjackTable(at: THREE.Vector3, rotY: number, hero: boolean): void {
