@@ -149,6 +149,9 @@ export class CasinoFloorScene {
   private glbHead?: THREE.Object3D;
   private foxHead?: THREE.Object3D;
   private whaleHead?: THREE.Object3D;
+  private fishScene?: THREE.Object3D;
+  private fishHead?: THREE.Object3D;
+  private fishHeadZ = 0;
   private whaleHeadY = 0;
   private foxHeadY = 0;
   private ember?: THREE.Mesh;
@@ -439,6 +442,8 @@ export class CasinoFloorScene {
       this.pugHead.rotation.x = 0.1 + Math.sin(this.time * 0.9) * 0.015;
     }
     if (this.glbHead) this.glbHead.rotation.z = Math.sin(this.time * 0.4) * 0.04;
+    if (this.fishScene) this.fishScene.position.x = Math.sin(this.time * 38) * 0.0018;
+    if (this.fishHead) this.fishHead.rotation.z = this.fishHeadZ + Math.sin(this.time * 31) * 0.012;
     if (this.whaleHead) this.whaleHead.position.y = this.whaleHeadY + Math.sin(this.time * 11) * 0.004 * (0.6 + 0.4 * Math.sin(this.time * 1.7));
     if (this.foxHead) this.foxHead.position.y = this.foxHeadY + Math.sin(this.time * 1.1) * 0.004;
     if (this.ember) {
@@ -1643,6 +1648,7 @@ export class CasinoFloorScene {
     this.buildPug(table, TOP, A, B);
     this.buildFox(table);
     this.buildWhale(table);
+    this.buildFish(table);
 
     // lighting: two pendant lamps and a soft point light
     const shadeMat = this.std('#12372a', 0.4, 0.3);
@@ -1666,6 +1672,37 @@ export class CasinoFloorScene {
   }
 
   /** An old, grumpy pug in a cardigan, smoking at the poker table with a cup of coffee. */
+  /** The small, terrified fish, shaking at the table. */
+  private buildFish(table: THREE.Group): void {
+    const A = 1.9;
+    const B = 1.0;
+    const th = -Math.PI / 2 + (9 * Math.PI) / 5; // the seat right next to the dealer, on his right
+    const sx = Math.cos(th);
+    const sz = Math.sin(th);
+    const fish = new THREE.Group();
+    fish.position.set(sx * (A + 0.62) + sx * 0.05, 0.545, sz * (B + 0.55) + sz * 0.05);
+    fish.rotation.y = Math.atan2(-sx, -sz);
+    table.add(fish);
+    new GLTFLoader().load(
+      'assets/fish.glb',
+      (gltf) => {
+        gltf.scene.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+          if (o.name === 'Q_Head') {
+            this.fishHead = o;
+            this.fishHeadZ = o.rotation.z;
+          }
+        });
+        this.fishScene = gltf.scene;
+        fish.add(gltf.scene);
+      },
+      undefined,
+      () => {
+        /* no fish if the model can't be loaded */
+      },
+    );
+  }
+
   /** The rich, laughing whale with his piles of cash, made in Blender. */
   private buildWhale(table: THREE.Group): void {
     const A = 1.9;
