@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createDealer, createTableShell } from '../shared/casino-look';
+import { createDealer, createStaticArm, createTableShell } from '../shared/casino-look';
 import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
 
 /* -------------------------------------------------------------------------- */
@@ -168,6 +168,7 @@ export class CasinoFloorScene {
     this.buildBlackjackTable(v3(-12, 0, 4.5), 0.9, false);
     this.buildFruitStation();
     this.buildVipStairs();
+    this.buildPokerRoom();
     this.buildDealer();
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -862,6 +863,7 @@ export class CasinoFloorScene {
     let index = 0;
     for (const side of [-1, 1]) {
       for (let z = -18.6; z <= 9.4; z += 1.3) {
+        if (side === 1 && z < -9.5) continue; // that corner is the poker room
         const machine = new THREE.Group();
         machine.position.set(side * 16.5, 0, z);
         machine.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
@@ -1350,6 +1352,283 @@ export class CasinoFloorScene {
     ]);
     this.add(this.own(new THREE.TubeGeometry(wire, 20, 0.006, 6)), earMat, g, false);
     this.guardTorso = chest;
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /*  Poker room (back right corner)                                        */
+  /* ---------------------------------------------------------------------- */
+
+  private buildPokerRoom(): void {
+    const rx0 = 6.2; // west wall
+    const rx1 = ROOM.halfW - 0.05; // east wall is the casino wall
+    const rz0 = ROOM.backZ + 0.05;
+    const rz1 = -9.6; // south wall with the doorway
+    const cx = (rx0 + rx1) / 2;
+    const cz = (rz0 + rz1) / 2;
+    const doorHalf = 1.7;
+    const H = ROOM.height;
+    const brass = this.std('#d2a94f', 0.3, 0.85);
+    const mahogany = this.std('#2d1810', 0.45);
+    const wallMat = this.std('#12372a', 0.85);
+
+    // carpet
+    const [cc, cg] = makeCanvas(256, 256);
+    cg.fillStyle = '#0e3a2c';
+    cg.fillRect(0, 0, 256, 256);
+    cg.strokeStyle = 'rgba(210,169,79,0.28)';
+    cg.lineWidth = 3;
+    for (let i = 0; i < 2; i++) {
+      for (let j = 0; j < 2; j++) {
+        cg.beginPath();
+        cg.moveTo(64 + i * 128, j * 128 + 6);
+        cg.lineTo(122 + i * 128, 64 + j * 128);
+        cg.lineTo(64 + i * 128, 122 + j * 128);
+        cg.lineTo(6 + i * 128, 64 + j * 128);
+        cg.closePath();
+        cg.stroke();
+      }
+    }
+    const carpet = this.add(
+      new THREE.PlaneGeometry(rx1 - rx0 - 0.2, rz1 - rz0 - 0.2),
+      this.own(new THREE.MeshStandardMaterial({ map: this.texture(cc, (rx1 - rx0) / 1.6, (rz1 - rz0) / 1.6), roughness: 0.95 })),
+      this.scene,
+      false,
+    );
+    carpet.rotation.x = -Math.PI / 2;
+    carpet.position.set(cx, 0.012, cz);
+
+    // walls: west wall and the south wall either side of the doorway, with wainscot and brass rail
+    const wall = (x: number, z: number, w: number, d: number) => {
+      const m = this.add(new THREE.BoxGeometry(w, H, d), wallMat, this.scene, false);
+      m.position.set(x, H / 2, z);
+      this.colliders.push({ x, z, hx: w / 2, hz: d / 2 });
+      // lower wood panelling and a brass chair rail on the room side
+      const inX = w < d ? 1 : 0; // west wall: room is on +x
+      const panel = this.add(new THREE.BoxGeometry(inX ? 0.05 : w, 1.1, inX ? d : 0.05), mahogany, this.scene, false);
+      panel.position.set(x + (inX ? w / 2 : 0), 0.55, z + (inX ? 0 : -d / 2));
+      const rail = this.add(new THREE.BoxGeometry(inX ? 0.08 : w, 0.05, inX ? d : 0.08), brass, this.scene, false);
+      rail.position.set(x + (inX ? w / 2 : 0), 1.12, z + (inX ? 0 : -d / 2));
+      // the lobby side gets the same rail so it reads as a proper room from outside
+      const outer = this.add(new THREE.BoxGeometry(inX ? 0.04 : w, 0.12, inX ? d : 0.04), brass, this.scene, false);
+      outer.position.set(x - (inX ? w / 2 : 0), H - 0.25, z + (inX ? 0 : d / 2));
+    };
+    wall(rx0, cz, 0.2, rz1 - rz0);
+    wall((rx0 + cx - doorHalf) / 2, rz1, cx - doorHalf - rx0, 0.2);
+    wall((cx + doorHalf + rx1) / 2, rz1, rx1 - cx - doorHalf, 0.2);
+    // lintel and sign over the doorway
+    const lintelH = H - 2.9;
+    const lintel = this.add(new THREE.BoxGeometry(doorHalf * 2 + 0.01, lintelH, 0.2), wallMat, this.scene, false);
+    lintel.position.set(cx, 2.9 + lintelH / 2, rz1);
+    for (const side of [-1, 1]) {
+      this.add(new THREE.BoxGeometry(0.1, 2.9, 0.26), brass, this.scene, false).position.set(cx + side * (doorHalf + 0.02), 1.45, rz1);
+    }
+    this.add(new THREE.BoxGeometry(doorHalf * 2 + 0.2, 0.1, 0.26), brass, this.scene, false).position.set(cx, 2.92, rz1);
+    const [sc, sg] = makeCanvas(768, 192);
+    sg.fillStyle = '#10100f';
+    sg.fillRect(0, 0, 768, 192);
+    sg.strokeStyle = '#d2a94f';
+    sg.lineWidth = 8;
+    sg.strokeRect(10, 10, 748, 172);
+    sg.fillStyle = '#e9c46a';
+    sg.textAlign = 'center';
+    sg.textBaseline = 'middle';
+    sg.font = '700 92px Georgia, serif';
+    sg.fillText('POKER ROOM', 384, 92);
+    sg.font = '400 34px Georgia, serif';
+    sg.fillStyle = '#faf6ec';
+    sg.fillText("Texas Hold'em", 384, 158);
+    const sign = this.add(
+      new THREE.PlaneGeometry(2.6, 0.65),
+      this.own(new THREE.MeshBasicMaterial({ map: this.texture(sc) })),
+      this.scene,
+      false,
+    );
+    sign.position.set(cx, 3.75, rz1 + 0.12);
+
+    // ---- the table ------------------------------------------------------
+    const A = 1.9;
+    const B = 1.0;
+    const TOP = 0.9;
+    const table = new THREE.Group();
+    table.position.set(cx, 0, cz);
+    this.scene.add(table);
+    const ring = (ax: number, bz: number, hole: [number, number] | null, depth: number, bevel: number) => {
+      const shape = new THREE.Shape();
+      shape.absellipse(0, 0, ax, bz, 0, Math.PI * 2, false, 0);
+      if (hole) {
+        const path = new THREE.Path();
+        path.absellipse(0, 0, hole[0], hole[1], 0, Math.PI * 2, true, 0);
+        shape.holes.push(path);
+      }
+      const geo = this.own(
+        new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: 48 }),
+      );
+      geo.rotateX(-Math.PI / 2);
+      return geo;
+    };
+    const apron = this.add(this.own(ring(A + 0.1, B + 0.1, null, 0.17, 0)), mahogany, table);
+    apron.position.y = TOP - 0.17;
+    const rail = this.add(ring(A + 0.2, B + 0.2, [A, B], 0.06, 0.03), this.std('#2a1013', 0.5, 0.05), table);
+    rail.position.y = TOP;
+    this.add(ring(A, B, [A - 0.016, B - 0.016], 0.008, 0), brass, table, false).position.y = TOP + 0.062;
+
+    // felt, drawn on a canvas that matches the ellipse
+    const [fc, fg] = makeCanvas(1024, 540);
+    const fgrad = fg.createRadialGradient(512, 270, 40, 512, 270, 560);
+    fgrad.addColorStop(0, '#1b6a4b');
+    fgrad.addColorStop(1, '#0d3f2c');
+    fg.fillStyle = fgrad;
+    fg.fillRect(0, 0, 1024, 540);
+    fg.strokeStyle = 'rgba(233,196,106,0.75)';
+    fg.lineWidth = 4;
+    fg.beginPath();
+    fg.ellipse(512, 270, 410, 190, 0, 0, Math.PI * 2);
+    fg.stroke();
+    fg.fillStyle = 'rgba(233,196,106,0.85)';
+    fg.textAlign = 'center';
+    fg.textBaseline = 'middle';
+    fg.font = '700 52px Georgia, serif';
+    fg.fillText("TEXAS HOLD'EM", 512, 420);
+    fg.font = '400 28px Georgia, serif';
+    fg.fillText('BLINDS 10 / 20', 512, 468);
+    fg.lineWidth = 3;
+    for (let i = 0; i < 5; i++) fg.strokeRect(512 + (i - 2) * 40.5 - 15, 262, 30, 42);
+    const felt = this.add(
+      new THREE.CircleGeometry(1, 64),
+      this.own(new THREE.MeshStandardMaterial({ map: this.texture(fc), roughness: 0.95 })),
+      table,
+      false,
+    );
+    felt.rotation.x = -Math.PI / 2;
+    felt.scale.set(A, B, 1);
+    felt.position.y = TOP + 0.004;
+    // pedestal legs
+    for (const side of [-1, 1]) {
+      this.add(new THREE.CylinderGeometry(0.1, 0.13, TOP - 0.2, 16), mahogany, table).position.set(side * 1.0, (TOP - 0.2) / 2 + 0.05, 0);
+      this.add(new THREE.CylinderGeometry(0.36, 0.4, 0.05, 20), brass, table).position.set(side * 1.0, 0.025, 0);
+    }
+
+    // community cards on the felt
+    const faces: Array<[string, string, string]> = [
+      ['A', '♠', '#101010'],
+      ['K', '♦', '#b3122f'],
+      ['Q', '♠', '#101010'],
+      ['J', '♥', '#b3122f'],
+      ['10', '♣', '#101010'],
+    ];
+    faces.forEach(([rank, suit, color], i) => {
+      const [cvs, cx2] = makeCanvas(128, 180);
+      cx2.fillStyle = '#fbf8ee';
+      cx2.fillRect(0, 0, 128, 180);
+      cx2.strokeStyle = '#c9c3b0';
+      cx2.lineWidth = 4;
+      cx2.strokeRect(2, 2, 124, 176);
+      cx2.fillStyle = color;
+      cx2.textAlign = 'center';
+      cx2.textBaseline = 'middle';
+      cx2.font = '700 46px Georgia, serif';
+      cx2.fillText(rank, 28, 34);
+      cx2.font = '40px Georgia, serif';
+      cx2.fillText(suit, 28, 76);
+      cx2.font = '84px Georgia, serif';
+      cx2.fillText(suit, 64, 112);
+      const card = this.add(
+        new THREE.PlaneGeometry(0.1, 0.14),
+        this.own(new THREE.MeshStandardMaterial({ map: this.texture(cvs), roughness: 0.6 })),
+        table,
+        false,
+      );
+      card.rotation.x = -Math.PI / 2;
+      card.rotation.z = (i - 2) * 0.03;
+      card.position.set((i - 2) * 0.15, TOP + 0.007, 0.06);
+    });
+    // dealer button, deck and a pot of chips
+    this.add(new THREE.CylinderGeometry(0.04, 0.04, 0.012, 20), this.std('#f4f0e2', 0.4), table, false).position.set(0.9, TOP + 0.008, -0.35);
+    this.add(new THREE.BoxGeometry(0.065, 0.025, 0.09), this.std('#7a1d2e', 0.5), table, false).position.set(-0.75, TOP + 0.016, -0.3);
+    const chipCols = ['#a50f2c', '#1f3b63', '#16191a', '#2f7d4a', '#d2a94f'].map((c) => this.std(c, 0.4));
+    const chipGeo = this.own(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 18));
+    const stack = (x: number, z: number, n: number, mat: THREE.Material) => {
+      for (let k = 0; k < n; k++) {
+        const c = new THREE.Mesh(chipGeo, mat);
+        c.position.set(x, TOP + 0.009 + k * 0.0085, z);
+        table.add(c);
+      }
+    };
+    stack(-0.06, 0.34, 7, chipCols[0]);
+    stack(0.0, 0.34, 5, chipCols[1]);
+    stack(0.06, 0.34, 4, chipCols[3]);
+    stack(0.03, 0.4, 3, chipCols[4]);
+
+    // chairs and each player's chips
+    const leather = this.std('#5a1220', 0.6);
+    const darkMetal = this.std('#1a1a1a', 0.35, 0.7);
+    for (let i = 0; i < 9; i++) {
+      const th = -Math.PI / 2 + ((i + 1) * Math.PI * 2) / 10;
+      const sx = Math.cos(th);
+      const sz = Math.sin(th);
+      const chair = new THREE.Group();
+      chair.position.set(sx * (A + 0.62), 0, sz * (B + 0.55));
+      chair.rotation.y = Math.atan2(-sx, -sz);
+      table.add(chair);
+      this.add(new THREE.CylinderGeometry(0.22, 0.22, 0.09, 20), leather, chair).position.y = 0.5;
+      this.add(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8), darkMetal, chair).position.y = 0.26;
+      this.add(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 16), darkMetal, chair).position.y = 0.015;
+      const back = this.add(new THREE.BoxGeometry(0.4, 0.34, 0.06), leather, chair);
+      back.position.set(0, 0.82, -0.2);
+      back.rotation.x = -0.08;
+      // chips in front of the seat
+      const px = sx * (A - 0.5);
+      const pz = sz * (B - 0.35);
+      const cnt = 3 + ((i * 5) % 5);
+      stack(px - 0.05, pz, cnt, chipCols[i % 5]);
+      stack(px + 0.02, pz + 0.01, 2 + (i % 3), chipCols[(i + 2) % 5]);
+      // two face-down cards for most seats
+      if (i % 4 !== 3) {
+        for (const o of [-0.05, 0.05]) {
+          const c = this.add(new THREE.PlaneGeometry(0.063, 0.088), this.std('#7a1d2e', 0.6), table, false);
+          c.rotation.x = -Math.PI / 2;
+          c.rotation.z = o * 3;
+          c.position.set(sx * (A - 0.9) + o * -sz * 1.2, TOP + 0.006, sz * (B - 0.65) + o * sx * 1.2);
+        }
+      }
+    }
+
+    // the dealer stands on the far side, facing the players
+    const dealer = createDealer((o) => this.own(o));
+    dealer.root.position.set(0, 0, -(B + 0.45));
+    table.add(dealer.root);
+    for (const side of [-1, 1]) {
+      table.add(
+        createStaticArm(
+          (o) => this.own(o),
+          dealer.shirt,
+          dealer.skin,
+          new THREE.Vector3(side * dealer.shoulder.x, dealer.shoulder.y, -(B + 0.45)),
+          new THREE.Vector3(side * 0.3, TOP + 0.04, -(B - 0.1)),
+          new THREE.Vector3(side * 0.6, -0.6, -0.5),
+        ),
+      );
+    }
+
+    // lighting: two pendant lamps and a soft point light
+    const shadeMat = this.std('#12372a', 0.4, 0.3);
+    const bulbMat = this.own(new THREE.MeshBasicMaterial({ color: '#ffe6b8' }));
+    for (const side of [-1, 1]) {
+      const lamp = new THREE.Group();
+      lamp.position.set(cx + side * 0.9, 0, cz);
+      this.scene.add(lamp);
+      this.add(new THREE.CylinderGeometry(0.008, 0.008, 1.2, 6), brass, lamp, false).position.y = H - 0.6;
+      const shade = this.add(new THREE.CylinderGeometry(0.12, 0.36, 0.22, 24, 1, true), shadeMat, lamp, false);
+      shade.position.y = 2.75;
+      (shade.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+      this.add(new THREE.SphereGeometry(0.07, 12, 10), bulbMat, lamp, false).position.y = 2.7;
+    }
+    const glowLight = new THREE.PointLight('#ffd9a0', 38, 0, 2);
+    glowLight.position.set(cx, 3.0, cz);
+    this.scene.add(glowLight);
+
+    // blocked: the table and chairs
+    this.colliders.push({ x: cx, z: cz, hx: A + 0.8, hz: B + 0.75 });
   }
 
   private buildBlackjackTable(at: THREE.Vector3, rotY: number, hero: boolean): void {
