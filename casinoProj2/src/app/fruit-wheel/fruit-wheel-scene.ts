@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { makeCarpetTexture, makeWallTexture } from '../shared/casino-look';
-import { createFruitStation, FruitStation, LightMode, SEGMENT_ANGLE, TABLE_TOP } from './fruit-station';
+import {
+  createFruitStation,
+  FruitStation,
+  LightMode,
+  SEGMENT_ANGLE,
+  TABLE_TOP,
+  WHEEL_CENTER,
+  WHEEL_RADIUS,
+} from './fruit-station';
 import { FRUITS, FruitId } from './fruit-wheel.models';
 
 const CHIP_COLORS: Record<number, string> = {
@@ -16,7 +24,10 @@ const easeOutQuart = (t: number) => 1 - Math.pow(1 - t, 4);
 export class FruitWheelScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(55, 1, 0.05, 60);
+  private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.05, 60);
+  private readonly loupe = new THREE.PerspectiveCamera(38, 2.75, 0.05, 20);
+  private width = 1;
+  private height = 1;
   private readonly clock = new THREE.Clock();
   private readonly owned: Array<{ dispose(): void }> = [];
   private readonly station: FruitStation;
@@ -101,6 +112,9 @@ export class FruitWheelScene {
     this.scene.add(this.station.group);
     this.scene.add(this.chipGroup);
 
+    // close-up of the wedges at the pointer, so the landing fruit is easy to read
+    this.loupe.position.set(0, WHEEL_CENTER.y + WHEEL_RADIUS * 0.8, WHEEL_CENTER.z + 0.42);
+    this.loupe.lookAt(0, WHEEL_CENTER.y + WHEEL_RADIUS * 0.84, WHEEL_CENTER.z);
     this.resize(canvas.clientWidth || 1, canvas.clientHeight || 1);
     this.animate();
   }
@@ -108,12 +122,14 @@ export class FruitWheelScene {
   resize(width: number, height: number): void {
     if (width < 1 || height < 1) return;
     this.renderer.setSize(width, height, false);
+    this.width = width;
+    this.height = height;
     this.aspect = width / height;
     this.camera.aspect = this.aspect;
     // pull back on narrow screens so the whole table still fits
-    const back = Math.max(1, 1.55 / this.aspect);
-    this.camera.position.set(0, 2.15 + (back - 1) * 0.5, 2.8 * back);
-    this.camera.lookAt(0, 1.35, -0.3);
+    const back = Math.max(1, 1.6 / this.aspect);
+    this.camera.position.set(0, 2.45 + (back - 1) * 0.4, 2.4 * back);
+    this.camera.lookAt(0, 2.0, -0.6);
     this.camera.updateProjectionMatrix();
   }
 
@@ -211,5 +227,24 @@ export class FruitWheelScene {
     if (this.mode === 'win' && this.time > this.celebrateUntil) this.mode = 'idle';
     this.station.update(this.time, this.mode);
     this.renderer.render(this.scene, this.camera);
+    this.renderLoupe();
   };
+
+  /** Draws the pointer close-up into the box the page frames with its `.loupe` element. */
+  private renderLoupe(): void {
+    const w = Math.min(352, this.width * 0.6);
+    const h = 128;
+    const x = (this.width - w) / 2;
+    const y = this.height - 68 - h; // viewport origin is the bottom-left corner
+    if (w < 80 || y < 0) return;
+    this.loupe.aspect = w / h;
+    this.loupe.updateProjectionMatrix();
+    this.renderer.setScissorTest(true);
+    this.renderer.setViewport(x, y, w, h);
+    this.renderer.setScissor(x, y, w, h);
+    this.renderer.clearDepth();
+    this.renderer.render(this.scene, this.loupe);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, this.width, this.height);
+  }
 }

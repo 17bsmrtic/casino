@@ -8,8 +8,8 @@ import { FRUITS, FruitId, SEGMENTS, SEGMENT_COUNT } from './fruit-wheel.models';
  * It is used both on the casino floor and in the fruit wheel game.
  */
 
-export const WHEEL_RADIUS = 0.78;
-export const WHEEL_CENTER = new THREE.Vector3(0, 2.0, -0.95);
+export const WHEEL_RADIUS = 1.12;
+export const WHEEL_CENTER = new THREE.Vector3(0, 2.25, -1.05);
 export const TABLE_TOP = 0.95;
 export const SEGMENT_ANGLE = (Math.PI * 2) / SEGMENT_COUNT;
 
@@ -35,59 +35,86 @@ function shadeHex(hex: string, amount: number): string {
 }
 
 function wheelFaceCanvas(): HTMLCanvasElement {
-  const size = 1024;
+  const size = 2048;
   const [canvas, g] = makeCanvas(size, size);
   const c = size / 2;
-  const outer = c - 6;
-  const inner = 215;
+  const outer = c - 8;
+  const rimInner = outer - 112; // coloured identification band
+  const inner = 700; // pale centre disc; wedges only live in the outer band
 
+  // 1. wedges: clean light background so the fruit stands out, coloured rim band per fruit
   SEGMENTS.forEach((id, i) => {
     const fruit = FRUITS.find((f) => f.id === id)!;
     const a0 = -Math.PI / 2 + i * SEGMENT_ANGLE;
     const a1 = a0 + SEGMENT_ANGLE;
     g.beginPath();
-    g.moveTo(c, c);
     g.arc(c, c, outer, a0, a1);
+    g.arc(c, c, inner, a1, a0, true);
     g.closePath();
-    g.fillStyle = shadeHex(fruit.color, i % 2 ? 0.14 : -0.04);
+    g.fillStyle = i % 2 ? '#ffffff' : shadeHex(fruit.color, 0.88);
     g.fill();
-    g.strokeStyle = 'rgba(255,255,255,0.9)';
-    g.lineWidth = 3;
-    g.stroke();
+    // coloured band at the rim
+    g.beginPath();
+    g.arc(c, c, outer, a0, a1);
+    g.arc(c, c, rimInner, a1, a0, true);
+    g.closePath();
+    g.fillStyle = fruit.color;
+    g.fill();
   });
+  // bold wedge dividers
+  g.strokeStyle = '#2a1a14';
+  g.lineWidth = 5;
+  for (let i = 0; i < SEGMENTS.length; i++) {
+    const a = -Math.PI / 2 + i * SEGMENT_ANGLE;
+    g.beginPath();
+    g.moveTo(c + Math.cos(a) * inner, c + Math.sin(a) * inner);
+    g.lineTo(c + Math.cos(a) * outer, c + Math.sin(a) * outer);
+    g.stroke();
+  }
 
-  // fruit, upright along each spoke
+  // 2. one big fruit per wedge, upright along its spoke, with a soft dark outline
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.font = `44px ${EMOJI_FONT}`;
+  g.font = `116px ${EMOJI_FONT}`;
   SEGMENTS.forEach((id, i) => {
     const fruit = FRUITS.find((f) => f.id === id)!;
     const mid = (i + 0.5) * SEGMENT_ANGLE;
     g.save();
     g.translate(c, c);
     g.rotate(mid);
-    g.fillText(fruit.emoji, 0, -(outer - 62));
+    g.shadowColor = 'rgba(30,15,5,0.85)';
+    g.shadowBlur = 10;
+    // alternate two radii so neighbouring fruit can be large without touching
+    g.fillText(fruit.emoji, 0, -(i % 2 ? rimInner - 170 : rimInner - 80));
+    g.shadowBlur = 0;
     g.restore();
   });
 
-  // pale centre with a gold ring
-  const grad = g.createRadialGradient(c, c, 20, c, c, inner);
-  grad.addColorStop(0, '#fbf3df');
-  grad.addColorStop(1, '#e6d6ae');
+  // outer rim ring
+  g.beginPath();
+  g.arc(c, c, outer - 3, 0, Math.PI * 2);
+  g.strokeStyle = '#2a1a14';
+  g.lineWidth = 8;
+  g.stroke();
+
+  // 3. pale centre with a gold ring
+  const grad = g.createRadialGradient(c, c, 30, c, c, inner);
+  grad.addColorStop(0, '#fffaf0');
+  grad.addColorStop(1, '#eadcb6');
   g.beginPath();
   g.arc(c, c, inner, 0, Math.PI * 2);
   g.fillStyle = grad;
   g.fill();
   g.strokeStyle = '#d2a94f';
-  g.lineWidth = 12;
+  g.lineWidth = 22;
   g.stroke();
-  g.fillStyle = 'rgba(120,80,20,0.55)';
-  g.font = `700 54px Georgia, serif`;
+  g.fillStyle = 'rgba(120,80,20,0.7)';
+  g.font = `700 150px Georgia, serif`;
   for (const [text, ang] of [['FRUIT', Math.PI / 6], ['WHEEL', Math.PI / 6 + Math.PI]] as const) {
     g.save();
     g.translate(c, c);
     g.rotate(ang);
-    g.fillText(text, 0, -125);
+    g.fillText(text, 0, -330);
     g.restore();
   }
   return canvas;
@@ -168,14 +195,14 @@ export function createFruitStation(own: Own, aniso = 8): FruitStation {
   /* ---- stand ---------------------------------------------------------- */
   const { x: wx, y: wy, z: wz } = WHEEL_CENTER;
   for (const side of [-1, 1]) {
-    mesh(new THREE.BoxGeometry(0.14, wy + 0.1, 0.14), wood).position.set(side * 1.0, (wy + 0.1) / 2, wz - 0.06);
-    mesh(new THREE.BoxGeometry(0.2, 0.08, 0.8), wood).position.set(side * 1.0, 0.04, wz + 0.1);
+    mesh(new THREE.BoxGeometry(0.18, wy + 0.1, 0.18), wood).position.set(side * 1.42, (wy + 0.1) / 2, wz - 0.08);
+    mesh(new THREE.BoxGeometry(0.26, 0.1, 1.0), wood).position.set(side * 1.42, 0.05, wz + 0.15);
   }
-  mesh(new THREE.BoxGeometry(2.14, 0.1, 0.14), wood).position.set(0, wy + 0.05, wz - 0.06);
+  mesh(new THREE.BoxGeometry(3.0, 0.12, 0.16), wood).position.set(0, wy + 0.06, wz - 0.08);
   // axle housing
   const axle = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.22, 20), brass);
   axle.rotation.x = Math.PI / 2;
-  axle.position.set(wx, wy, wz - 0.06);
+  axle.position.set(wx, wy, wz - 0.08);
 
   /* ---- wheel ---------------------------------------------------------- */
   const wheelHolder = new THREE.Group();
@@ -192,15 +219,15 @@ export function createFruitStation(own: Own, aniso = 8): FruitStation {
         map: faceTex,
         emissiveMap: faceTex,
         emissive: new THREE.Color('#ffffff'),
-        emissiveIntensity: 0.22,
+        emissiveIntensity: 0.12,
         roughness: 0.5,
       }),
     ),
     wheel,
     false,
   );
-  face.position.z = 0.03;
-  const backing = mesh(new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.06, 64), dark, wheel, false);
+  face.position.z = 0.04; // in front of the backing disc, whose front face is at z = 0.03
+  const backing = mesh(new THREE.CylinderGeometry(WHEEL_RADIUS + 0.02, WHEEL_RADIUS + 0.02, 0.06, 64), dark, wheel, false);
   backing.rotation.x = Math.PI / 2;
 
   // lit spokes
@@ -209,36 +236,36 @@ export function createFruitStation(own: Own, aniso = 8): FruitStation {
     const spoke = new THREE.Group();
     spoke.rotation.z = (i * Math.PI) / 3;
     wheel.add(spoke);
-    const bar = mesh(new THREE.BoxGeometry(0.035, 0.36, 0.014), spokeMat, spoke, false);
-    bar.position.set(0, 0.21, 0.042);
+    const bar = mesh(new THREE.BoxGeometry(0.05, WHEEL_RADIUS * 0.5, 0.016), spokeMat, spoke, false);
+    bar.position.set(0, WHEEL_RADIUS * 0.3, 0.052);
   }
-  mesh(new THREE.SphereGeometry(0.065, 20, 14), chrome, wheel, false).position.z = 0.06;
+  mesh(new THREE.SphereGeometry(0.09, 24, 16), chrome, wheel, false).position.z = 0.08;
 
   /* ---- frame, bulbs and pointer ---------------------------------------- */
-  const frame = mesh(new THREE.TorusGeometry(WHEEL_RADIUS + 0.045, 0.05, 14, 96), wood, wheelHolder);
+  const frame = mesh(new THREE.TorusGeometry(WHEEL_RADIUS + 0.06, 0.07, 16, 128), wood, wheelHolder);
   frame.position.z = 0.02;
-  const bulbGeo = own(new THREE.SphereGeometry(0.02, 10, 8));
+  const bulbGeo = own(new THREE.SphereGeometry(0.03, 10, 8));
   const bulbs: THREE.MeshBasicMaterial[] = [];
   for (let i = 0; i < SEGMENT_COUNT; i++) {
     const mat = own(new THREE.MeshBasicMaterial({ color: '#3a1a1a' }));
     bulbs.push(mat);
     const bulb = new THREE.Mesh(bulbGeo, mat);
     const a = i * SEGMENT_ANGLE;
-    bulb.position.set(Math.sin(a) * (WHEEL_RADIUS + 0.045), Math.cos(a) * (WHEEL_RADIUS + 0.045), 0.07);
+    bulb.position.set(Math.sin(a) * (WHEEL_RADIUS + 0.06), Math.cos(a) * (WHEEL_RADIUS + 0.06), 0.1);
     wheelHolder.add(bulb);
   }
 
   const pointer = new THREE.Group();
-  pointer.position.set(0, WHEEL_RADIUS + 0.14, 0.09);
+  pointer.position.set(0, WHEEL_RADIUS + 0.2, 0.12);
   wheelHolder.add(pointer);
   const flapper = mesh(
-    new THREE.ConeGeometry(0.05, 0.17, 3),
+    new THREE.ConeGeometry(0.085, 0.26, 3),
     own(new THREE.MeshStandardMaterial({ color: '#e0203a', emissive: '#c01030', emissiveIntensity: 0.6, roughness: 0.4 })),
     pointer,
     false,
   );
   flapper.rotation.z = Math.PI;
-  flapper.position.y = -0.085;
+  flapper.position.y = -0.13;
 
   /* ---- table ---------------------------------------------------------- */
   const tableZ = 0.35;

@@ -6,6 +6,7 @@ import {
   NgZone,
   OnDestroy,
   ViewChild,
+  computed,
   inject,
   signal,
 } from '@angular/core';
@@ -13,7 +14,7 @@ import { DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { CHIPS } from '../blackjack/blackjack.service';
 import { FruitWheelScene } from './fruit-wheel-scene';
-import { FRUITS, Fruit, SEGMENT_COUNT } from './fruit-wheel.models';
+import { FRUITS, FRUIT_BY_ID, Fruit, SEGMENTS, SEGMENT_COUNT } from './fruit-wheel.models';
 import { FruitWheelService } from './fruit-wheel.service';
 
 @Component({
@@ -36,6 +37,11 @@ export class FruitWheelComponent implements AfterViewInit, OnDestroy {
   protected readonly segments = SEGMENT_COUNT;
   protected readonly selected = signal<number>(CHIPS[0]);
   protected readonly failed = signal(false);
+  /** The fruit the wheel landed on, shown big once the spin has finished. */
+  protected readonly resultFruit = computed(() => {
+    const index = this.game.resultIndex();
+    return this.game.phase() === 'settled' && index !== null ? FRUIT_BY_ID[SEGMENTS[index]] : null;
+  });
 
   private scene?: FruitWheelScene;
   private resizeObserver?: ResizeObserver;

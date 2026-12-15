@@ -18,10 +18,19 @@
     <p class="bank"><strong>{{ game.bankroll() | number }}</strong> chips</p>
   </header>
 
+  <div class="loupe" aria-hidden="true"><span class="tick"></span></div>
+
   @if (game.totalBet() > 0) {
     <aside class="totals" aria-live="polite">
       <p class="bet"><span>Bet</span> {{ game.totalBet() | number }}</p>
     </aside>
+  }
+
+  @if (resultFruit(); as landed) {
+    <div class="result" [style.--fruit]="landed.color" aria-hidden="true">
+      <span class="emoji">{{ landed.emoji }}</span>
+      <span class="label">{{ landed.name }}</span>
+    </div>
   }
 
   <section class="fruits" aria-label="Bet on a fruit">
