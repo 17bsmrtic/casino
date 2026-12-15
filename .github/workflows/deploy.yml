@@ -20,7 +20,7 @@ jobs:
           cache: npm
           cache-dependency-path: casinoProj2/package-lock.json
       - run: npm ci
-      - run: npx ng build --base-href /casino/
+      - run: npx ng build --base-href /
       - run: cp dist/casino-proj2/browser/index.html dist/casino-proj2/browser/404.html
       - uses: actions/upload-pages-artifact@v3
         with:
