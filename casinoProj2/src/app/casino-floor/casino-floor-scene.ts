@@ -1775,7 +1775,7 @@ export class CasinoFloorScene {
     // arms (cardigan sleeves, furry paws): one round the cup, one resting on the felt
     const tableY = TOP - SEAT_Y;
     for (const side of [-1, 1]) {
-      const hand = side === 1 ? v3(0.22, tableY + 0.045, 0.67) : v3(-0.18, tableY + 0.02, 0.6);
+      const hand = side === 1 ? v3(0.22, tableY + 0.045, 0.67) : v3(-0.15, tableY + 0.045, 0.64); // one paw round the coffee, one flat on the felt
       pug.add(
         createStaticArm(
           (o) => this.own(o),
@@ -1783,7 +1783,7 @@ export class CasinoFloorScene {
           fur,
           v3(side * 0.2, 0.52, 0.07),
           hand,
-          v3(side * 0.7, -0.5, -0.5),
+          v3(side * 1, 0.25, 0), // relaxed: elbows out and resting on the rail
           0.33,
           0.35,
         ),
