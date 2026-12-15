@@ -3,8 +3,12 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  EventEmitter,
+  HostListener,
+  Input,
   NgZone,
   OnDestroy,
+  Output,
   ViewChild,
   computed,
   inject,
@@ -26,6 +30,10 @@ import { FruitWheelService } from './fruit-wheel.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class FruitWheelComponent implements AfterViewInit, OnDestroy {
+  /** Shown on top of the casino floor: no page links, a Stand up button instead. */
+  @Input() embedded = false;
+  @Output() readonly leave = new EventEmitter<void>();
+
   protected readonly game = inject(FruitWheelService);
   private readonly zone = inject(NgZone);
 
@@ -67,6 +75,11 @@ export class FruitWheelComponent implements AfterViewInit, OnDestroy {
     this.scene?.dispose();
     // leaving mid-spin: pay out so the game is not stuck when the player comes back
     if (this.game.phase() === 'spinning') this.game.settle();
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  protected onKey(event: KeyboardEvent): void {
+    if (this.embedded && event.code === 'Escape') this.leave.emit();
   }
 
   protected bet(fruit: Fruit): void {

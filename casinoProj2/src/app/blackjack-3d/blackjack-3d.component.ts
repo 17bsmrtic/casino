@@ -3,9 +3,12 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  EventEmitter,
   HostListener,
+  Input,
   NgZone,
   OnDestroy,
+  Output,
   computed,
   effect,
   inject,
@@ -27,6 +30,10 @@ import { BlackjackScene } from './blackjack-scene';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Blackjack3dComponent implements AfterViewInit, OnDestroy {
+  /** Shown on top of the casino floor: no page links, a Stand up button instead. */
+  @Input() embedded = false;
+  @Output() readonly leave = new EventEmitter<void>();
+
   protected readonly game = inject(BlackjackService);
   protected readonly chips = CHIPS;
   private readonly zone = inject(NgZone);
@@ -99,6 +106,10 @@ export class Blackjack3dComponent implements AfterViewInit, OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   protected onKey(event: KeyboardEvent): void {
+    if (this.embedded && event.code === 'Escape') {
+      this.leave.emit();
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.altKey || this.busy()) return;
     if (this.game.phase() !== 'player') return;
     switch (event.key.toLowerCase()) {

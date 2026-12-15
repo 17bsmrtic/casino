@@ -12,8 +12,10 @@ import {
   signal,
 } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { BlackjackService } from '../blackjack/blackjack.service';
+import { Blackjack3dComponent } from '../blackjack-3d/blackjack-3d.component';
+import { FruitWheelComponent } from '../fruit-wheel/fruit-wheel.component';
 import { CasinoFloorScene } from './casino-floor-scene';
 import {
   ActionRecord,
@@ -59,14 +61,13 @@ const clampTo = (v: number, lo: number, hi: number): number => Math.min(hi, Math
 @Component({
   selector: 'app-casino-floor',
   standalone: true,
-  imports: [RouterLink, DecimalPipe],
+  imports: [RouterLink, DecimalPipe, Blackjack3dComponent, FruitWheelComponent],
   templateUrl: './casino-floor.component.html',
   styleUrl: './casino-floor.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   private readonly zone = inject(NgZone);
-  private readonly router = inject(Router);
   protected readonly wallet = inject(BlackjackService);
 
   @ViewChild('stage', { static: true }) private stage!: ElementRef<HTMLElement>;
@@ -75,7 +76,8 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   /** Set while the player is close enough to sit down. */
   protected readonly prompt = signal<string | null>(null);
   protected readonly locked = signal(false);
-  protected readonly leaving = signal(false);
+  /** The game open on top of the floor (blackjack / fruit wheel), or null. */
+  protected readonly activeGame = signal<'blackjack' | 'fruit' | null>(null);
   protected readonly failed = signal(false);
   protected readonly showHelp = signal(true);
 
@@ -219,6 +221,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   protected onKey(event: KeyboardEvent): void {
+    if (this.activeGame()) return; // the open game handles its own keys (Escape stands up)
     if (event.code === 'Escape') {
       if (this.seated()) this.standUp();
       return;
@@ -241,17 +244,27 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
 
   protected async interact(): Promise<void> {
     const scene = this.scene;
-    if (!scene?.canInteract() || this.leaving()) return;
+    if (!scene?.canInteract() || this.activeGame()) return;
     if (scene.interactTarget() === 'poker') {
       // the poker table stays in this scene: no page fade, no navigation
       this.showHelp.set(false);
       await scene.interact();
       return;
     }
-    this.leaving.set(true);
+    // blackjack and the fruit wheel open on top of the floor: no page change, nothing reloads
+    this.showHelp.set(false);
     const route = await scene.interact();
-    if (route) await this.zone.run(() => this.router.navigateByUrl(route));
-    else this.leaving.set(false);
+    if (!route) return;
+    scene.setPaused(true);
+    this.zone.run(() => this.activeGame.set(route === '/blackjack-3d' ? 'blackjack' : 'fruit'));
+  }
+
+  /** Stands up from the blackjack table / fruit wheel and carries on walking right where the player sat. */
+  protected leaveGame(): void {
+    if (!this.activeGame()) return;
+    this.activeGame.set(null);
+    this.scene?.setPaused(false);
+    this.scene?.leaveStation();
   }
 
   /* ---- poker: buy-in -------------------------------------------------------- */

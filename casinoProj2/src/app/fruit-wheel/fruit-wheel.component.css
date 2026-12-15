@@ -434,3 +434,11 @@ h1 {
   inset: 0 calc(50% - 1px);
   background: rgba(224, 32, 58, 0.55);
 }
+
+/* "Stand up" button used when the table is shown on top of the casino floor */
+button.back {
+  background: transparent;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}

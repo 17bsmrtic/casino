@@ -15,8 +15,12 @@
 
   <header class="hud top">
     <div class="title">
-      <a class="back" routerLink="/">All games</a>
-      <a class="back" routerLink="/casino-floor">Casino floor</a>
+      @if (embedded) {
+        <button type="button" class="back stand-up" (click)="leave.emit()">Stand up</button>
+      } @else {
+        <a class="back" routerLink="/">All games</a>
+        <a class="back" routerLink="/casino-floor">Casino floor</a>
+      }
       <h1>Blackjack</h1>
     </div>
     <p class="bank"><strong>{{ game.bankroll() | number }}</strong> chips</p>

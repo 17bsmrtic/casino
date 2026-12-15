@@ -47,6 +47,15 @@
   }
 
   @if (pokerStage() === 'play' || pokerStage() === 'busted') {
+    <aside class="stacks" aria-label="Player stacks">
+      <h3>Stacks</h3>
+      @for (s of snap()?.seats ?? []; track s.seat) {
+        <div class="stack-row" [class.me]="s.seat === 'player'" [class.out]="s.folded || !s.inHand" [class.acting]="snap()?.toAct === s.seat">
+          <span class="nm">{{ s.seat === 'player' ? 'You' : s.name }}@if (s.isButton) { <i class="btn-dot" title="Dealer button">D</i> }</span>
+          <span class="amt">{{ s.stack }}@if (s.bet > 0) { <small>+{{ s.bet }}</small> }</span>
+        </div>
+      }
+    </aside>
     <section class="table-hud" aria-label="Table status">
       <p class="message" aria-live="polite">{{ message() }}</p>
       @if (waitingFor(); as who) {
@@ -213,7 +222,10 @@
     }
   </footer>
 
-  @if (leaving()) {
-    <div class="fade" aria-hidden="true"></div>
+  @if (activeGame() === 'blackjack') {
+    <div class="game-layer"><app-blackjack-3d [embedded]="true" (leave)="leaveGame()" /></div>
+  }
+  @if (activeGame() === 'fruit') {
+    <div class="game-layer"><app-fruit-wheel [embedded]="true" (leave)="leaveGame()" /></div>
   }
 </div>

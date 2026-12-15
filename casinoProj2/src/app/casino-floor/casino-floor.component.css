@@ -787,3 +787,69 @@ button.btn {
     opacity: 0.8;
   }
 }
+
+.stacks {
+  position: absolute;
+  top: 4.2rem;
+  left: clamp(0.75rem, 2vw, 1.5rem);
+  width: min(12.5rem, 40vw);
+  padding: 0.5rem 0.6rem;
+  border: 1px solid rgba(201, 162, 74, 0.55);
+  border-radius: 0.6rem;
+  background: rgba(18, 7, 9, 0.72);
+  pointer-events: none;
+}
+.stacks h3 {
+  margin: 0 0 0.3rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(250, 246, 236, 0.6);
+  font-weight: 600;
+}
+.stack-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.18rem 0.35rem;
+  border-left: 3px solid transparent;
+  border-radius: 0.25rem;
+  font-size: 0.85rem;
+  color: #faf6ec;
+}
+.stack-row.me .nm { color: var(--brass); font-weight: 700; }
+.stack-row.out { opacity: 0.5; }
+.stack-row.acting { border-left-color: var(--brass); background: rgba(201, 162, 74, 0.16); }
+.stack-row .amt { font-variant-numeric: tabular-nums; font-weight: 700; }
+.stack-row .amt small { margin-left: 0.3rem; font-weight: 500; font-size: 0.7rem; color: rgba(250, 246, 236, 0.65); }
+.btn-dot {
+  display: inline-block;
+  margin-left: 0.35rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  line-height: 1.05rem;
+  text-align: center;
+  border-radius: 50%;
+  background: #faf6ec;
+  color: #1a0b0e;
+  font-size: 0.62rem;
+  font-style: normal;
+  font-weight: 800;
+}
+@media (max-width: 640px) {
+  .stacks { top: 3.4rem; padding: 0.35rem 0.45rem; }
+  .stack-row { font-size: 0.75rem; }
+}
+
+/* Blackjack / fruit wheel opened on top of the floor (no page change) */
+.game-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: #1a0d0f;
+}
+.game-layer > * {
+  display: block;
+  height: 100%;
+}

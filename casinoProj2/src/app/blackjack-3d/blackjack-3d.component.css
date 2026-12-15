@@ -265,3 +265,11 @@ h1 {
     transition: none;
   }
 }
+
+/* "Stand up" button used when the table is shown on top of the casino floor */
+button.back {
+  background: transparent;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}

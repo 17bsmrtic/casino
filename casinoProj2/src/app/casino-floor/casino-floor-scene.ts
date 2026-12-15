@@ -148,6 +148,9 @@ export class CasinoFloorScene {
     done: () => void;
   } | null = null;
   private target: FloorTarget | null = null;
+  /** True while a game (blackjack / fruit wheel) is open on top of the floor: the world stops moving and drawing. */
+  private paused = false;
+  private station: 'blackjack' | 'fruit' | null = null;
   private fruit?: FruitStation;
 
   // poker
@@ -268,6 +271,7 @@ export class CasinoFloorScene {
       return null;
     }
     const seated = target === 'blackjack';
+    this.station = seated ? 'blackjack' : 'fruit';
     await new Promise<void>((done) => {
       this.sit = {
         t: 0,
@@ -281,6 +285,39 @@ export class CasinoFloorScene {
       };
     });
     return seated ? '/blackjack-3d' : '/fruit-wheel';
+  }
+
+  /** Pauses or resumes the floor (it keeps its state while a game is shown on top of it). */
+  setPaused(on: boolean): void {
+    this.paused = on;
+    this.keys.clear();
+    this.touchMove.set(0, 0);
+    this.touches.clear();
+    this.dragging = false;
+    if (!on) this.clock.getDelta();
+  }
+
+  /** The player gets up from the blackjack table / fruit wheel: the camera steps back and walking is free again. */
+  leaveStation(): void {
+    const station = this.station;
+    if (!station) return;
+    this.station = null;
+    this.keys.clear();
+    this.touchMove.set(0, 0);
+    this.dragging = false;
+    const standing = station === 'blackjack' ? v3(0, EYE_HEIGHT, -3.2) : this.pos.clone();
+    this.sit = {
+      t: 0,
+      from: this.pos.clone(),
+      to: standing,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      yawTo: 0,
+      pitchTo: -0.04,
+      done: () => {
+        this.sit = null;
+      },
+    };
   }
 
   /* ---------------------------------------------------------------------- */
@@ -570,6 +607,7 @@ export class CasinoFloorScene {
   private readonly animate = (): void => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.animate);
+    if (this.paused) return;
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.time += dt;
     this.stepPlayer(dt);
