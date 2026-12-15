@@ -78,6 +78,26 @@
       </p>
     </section>
 
+    @if (showdown().length > 0) {
+      <section class="showdown" aria-label="Hands shown at showdown">
+        <h3>Showdown</h3>
+        @for (row of showdown(); track row.seat) {
+          <div class="sd-row" [class.winner]="row.winner">
+            <span class="sd-name">{{ row.name }}</span>
+            <span class="sd-cards">
+              @for (c of row.cards; track $index) {
+                <span class="pcard mini" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></span>
+              }
+            </span>
+            <span class="sd-hand">{{ row.handName }}</span>
+            @if (row.won > 0) {
+              <span class="sd-won">+{{ row.won }}</span>
+            }
+          </div>
+        }
+      </section>
+    }
+
     <aside class="log" aria-label="Recent actions">
       <ul>
         @for (line of log(); track line.id) {

@@ -43,6 +43,15 @@ interface CardFace {
   red: boolean;
 }
 
+interface ShowdownRow {
+  seat: SeatId;
+  name: string;
+  cards: CardFace[];
+  handName: string;
+  won: number;
+  winner: boolean;
+}
+
 interface LogLine {
   id: number;
   kind: 'action' | 'hand' | 'result';
@@ -170,6 +179,10 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   private scene?: CasinoFloorScene;
   private resizeObserver?: ResizeObserver;
   private logId = 0;
+  /** Hands shown at the end of the last hand (empty when nobody had to show). */
+  protected readonly showdown = signal<ShowdownRow[]>([]);
+  private showdownHand = -1;
+  private showdownTimer: ReturnType<typeof setTimeout> | null = null;
   private turnKey = '';
 
   ngAfterViewInit(): void {
@@ -209,6 +222,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.resizeObserver?.disconnect();
+    if (this.showdownTimer) clearTimeout(this.showdownTimer);
     // leaving the page while at the poker table: the chips on the table go back to the wallet
     const chips = this.scene?.pokerCashOut() ?? 0;
     if (chips > 0) this.wallet.bankroll.update((b) => b + chips);
@@ -353,6 +367,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.snap.set(null);
     this.turnKey = '';
     this.log.set([]);
+    this.clearShowdown();
     if (on) {
       const limits = this.scene?.pokerLimits() ?? { min: MIN_BUY_IN, max: MAX_BUY_IN };
       this.minBuy.set(limits.min);
@@ -371,6 +386,10 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   private onSnapshot(s: PokerSnapshot): void {
     if (!this.seated()) return;
     this.snap.set(s);
+    // the shown hands stay up a few seconds into the next hand, then go
+    if (this.showdown().length > 0 && s.handNumber !== this.showdownHand && !this.showdownTimer) {
+      this.showdownTimer = setTimeout(() => this.clearShowdown(), 4500);
+    }
     const l = s.legal;
     if (s.toAct === 'player' && l) {
       // a fresh decision starts the raise slider at the minimum
@@ -388,7 +407,27 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.pushLog('action', SEAT_NAME[seat], text);
   }
 
+  private clearShowdown(): void {
+    if (this.showdownTimer) clearTimeout(this.showdownTimer);
+    this.showdownTimer = null;
+    this.showdown.set([]);
+  }
+
   private onHandComplete(winners: Array<{ seat: SeatId; won: number }>, showdown: ShowdownResult[]): void {
+    this.clearShowdown();
+    if (showdown.length > 0) {
+      this.showdownHand = this.snap()?.handNumber ?? -1;
+      const rows = showdown.map((sd) => ({
+        seat: sd.seat,
+        name: sd.seat === 'player' ? 'You' : SEAT_NAME[sd.seat],
+        cards: [faceOf(sd.hole[0]), faceOf(sd.hole[1])],
+        handName: sd.handName,
+        won: sd.won,
+        winner: sd.won > 0,
+      }));
+      rows.sort((a, b) => b.won - a.won);
+      this.showdown.set(rows);
+    }
     for (const w of winners) {
       if (w.won <= 0) continue;
       const hand = showdown.find((sd) => sd.seat === w.seat)?.handName;
