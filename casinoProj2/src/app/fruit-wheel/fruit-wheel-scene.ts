@@ -83,11 +83,11 @@ export class FruitWheelScene {
       own(new THREE.PlaneGeometry(24, 4.6)),
       own(new THREE.MeshStandardMaterial({ map: makeWallTexture(own, 12, aniso), roughness: 0.9 })),
     );
-    wall.position.set(0, 2.3, -2.6);
+    wall.position.set(0, 2.3, -3.2);
     this.scene.add(wall);
     const brass = own(new THREE.MeshStandardMaterial({ color: '#d2a94f', roughness: 0.35, metalness: 0.8 }));
     const cornice = new THREE.Mesh(own(new THREE.BoxGeometry(24, 0.16, 0.12)), brass);
-    cornice.position.set(0, 4.52, -2.55);
+    cornice.position.set(0, 4.52, -3.15);
     this.scene.add(cornice);
 
     // lights
@@ -128,8 +128,8 @@ export class FruitWheelScene {
     this.camera.aspect = this.aspect;
     // pull back on narrow screens so the whole table still fits
     const back = Math.max(1, 1.6 / this.aspect);
-    this.camera.position.set(0, 2.45 + (back - 1) * 0.4, 2.4 * back);
-    this.camera.lookAt(0, 2.0, -0.6);
+    this.camera.position.set(0, 2.8 + (back - 1) * 0.4, 3.3 * back);
+    this.camera.lookAt(0, 2.25, -0.8);
     this.camera.updateProjectionMatrix();
   }
 

@@ -28,8 +28,8 @@ const TABLE_POS = new THREE.Vector3(0, 0, -6);
 const SEAT_POS = new THREE.Vector3(0, 0, -4.45);
 const DEALER_POS = new THREE.Vector3(0, 0, -7.2);
 const SIT_POS = new THREE.Vector3(0, 1.3, -4.6);
-const FRUIT_POS = new THREE.Vector3(-3.5, 0, -6.3); // the fruit wheel station, left of the blackjack table
-const FRUIT_VIEW = new THREE.Vector3(-3.5, 1.6, -3.6);
+const FRUIT_POS = new THREE.Vector3(-4.0, 0, -6.3); // the fruit wheel station, left of the blackjack table
+const FRUIT_VIEW = new THREE.Vector3(-4.0, 1.7, -3.4);
 
 const UPPER_ARM = 0.34;
 const FORE_ARM = 0.36;
@@ -1042,7 +1042,7 @@ export class CasinoFloorScene {
     this.colliders.push({ x: FRUIT_POS.x, z: FRUIT_POS.z + 0.35, hx: 1.25, hz: 0.6 });
     this.colliders.push({ x: FRUIT_POS.x, z: FRUIT_POS.z - 0.32, hx: 0.4, hz: 0.3 });
     for (const side of [-1, 1]) {
-      this.colliders.push({ x: FRUIT_POS.x + side * 1.42, z: FRUIT_POS.z - 1.05, hx: 0.25, hz: 0.55 });
+      this.colliders.push({ x: FRUIT_POS.x + side * 1.92, z: FRUIT_POS.z - 1.1, hx: 0.3, hz: 0.65 });
     }
   }
 

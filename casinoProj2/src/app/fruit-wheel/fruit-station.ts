@@ -8,8 +8,8 @@ import { FRUITS, FruitId, SEGMENTS, SEGMENT_COUNT } from './fruit-wheel.models';
  * It is used both on the casino floor and in the fruit wheel game.
  */
 
-export const WHEEL_RADIUS = 1.12;
-export const WHEEL_CENTER = new THREE.Vector3(0, 2.25, -1.05);
+export const WHEEL_RADIUS = 1.5;
+export const WHEEL_CENTER = new THREE.Vector3(0, 2.5, -1.15);
 export const TABLE_TOP = 0.95;
 export const SEGMENT_ANGLE = (Math.PI * 2) / SEGMENT_COUNT;
 
@@ -36,7 +36,8 @@ function shadeHex(hex: string, amount: number): string {
 
 function wheelFaceCanvas(): HTMLCanvasElement {
   const size = 2048;
-  const [canvas, g] = makeCanvas(size, size);
+  const [canvas, g] = makeCanvas(3072, 3072);
+  g.scale(3072 / size, 3072 / size); // draw in 2048-unit coordinates, at 1.5x resolution
   const c = size / 2;
   const outer = c - 8;
   const rimInner = outer - 112; // coloured identification band
@@ -74,19 +75,22 @@ function wheelFaceCanvas(): HTMLCanvasElement {
 
   // 2. one big fruit per wedge, upright along its spoke, with a soft dark outline
   g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.font = `116px ${EMOJI_FONT}`;
+  g.textBaseline = 'alphabetic';
+  g.font = `88px ${EMOJI_FONT}`;
+  const iconRadius = rimInner - 78;
   SEGMENTS.forEach((id, i) => {
     const fruit = FRUITS.find((f) => f.id === id)!;
     const mid = (i + 0.5) * SEGMENT_ANGLE;
+    // every glyph sits differently on its baseline, so centre each one by its measured bounds
+    const m = g.measureText(fruit.emoji);
+    const dy = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    const dx = (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2;
     g.save();
     g.translate(c, c);
     g.rotate(mid);
-    g.shadowColor = 'rgba(30,15,5,0.85)';
-    g.shadowBlur = 10;
-    // alternate two radii so neighbouring fruit can be large without touching
-    g.fillText(fruit.emoji, 0, -(i % 2 ? rimInner - 170 : rimInner - 80));
-    g.shadowBlur = 0;
+    g.shadowColor = 'rgba(30,15,5,0.7)';
+    g.shadowBlur = 8;
+    g.fillText(fruit.emoji, dx, -iconRadius + dy);
     g.restore();
   });
 
@@ -195,14 +199,14 @@ export function createFruitStation(own: Own, aniso = 8): FruitStation {
   /* ---- stand ---------------------------------------------------------- */
   const { x: wx, y: wy, z: wz } = WHEEL_CENTER;
   for (const side of [-1, 1]) {
-    mesh(new THREE.BoxGeometry(0.18, wy + 0.1, 0.18), wood).position.set(side * 1.42, (wy + 0.1) / 2, wz - 0.08);
-    mesh(new THREE.BoxGeometry(0.26, 0.1, 1.0), wood).position.set(side * 1.42, 0.05, wz + 0.15);
+    mesh(new THREE.BoxGeometry(0.22, wy + 0.1, 0.22), wood).position.set(side * 1.92, (wy + 0.1) / 2, wz - 0.1);
+    mesh(new THREE.BoxGeometry(0.3, 0.12, 1.2), wood).position.set(side * 1.92, 0.06, wz + 0.2);
   }
-  mesh(new THREE.BoxGeometry(3.0, 0.12, 0.16), wood).position.set(0, wy + 0.06, wz - 0.08);
+  mesh(new THREE.BoxGeometry(4.1, 0.14, 0.2), wood).position.set(0, wy + 0.07, wz - 0.1);
   // axle housing
-  const axle = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.22, 20), brass);
+  const axle = mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.26, 20), brass);
   axle.rotation.x = Math.PI / 2;
-  axle.position.set(wx, wy, wz - 0.08);
+  axle.position.set(wx, wy, wz - 0.1);
 
   /* ---- wheel ---------------------------------------------------------- */
   const wheelHolder = new THREE.Group();
@@ -239,33 +243,33 @@ export function createFruitStation(own: Own, aniso = 8): FruitStation {
     const bar = mesh(new THREE.BoxGeometry(0.05, WHEEL_RADIUS * 0.5, 0.016), spokeMat, spoke, false);
     bar.position.set(0, WHEEL_RADIUS * 0.3, 0.052);
   }
-  mesh(new THREE.SphereGeometry(0.09, 24, 16), chrome, wheel, false).position.z = 0.08;
+  mesh(new THREE.SphereGeometry(0.12, 24, 16), chrome, wheel, false).position.z = 0.08;
 
   /* ---- frame, bulbs and pointer ---------------------------------------- */
-  const frame = mesh(new THREE.TorusGeometry(WHEEL_RADIUS + 0.06, 0.07, 16, 128), wood, wheelHolder);
+  const frame = mesh(new THREE.TorusGeometry(WHEEL_RADIUS + 0.07, 0.09, 16, 160), wood, wheelHolder);
   frame.position.z = 0.02;
-  const bulbGeo = own(new THREE.SphereGeometry(0.03, 10, 8));
+  const bulbGeo = own(new THREE.SphereGeometry(0.038, 10, 8));
   const bulbs: THREE.MeshBasicMaterial[] = [];
   for (let i = 0; i < SEGMENT_COUNT; i++) {
     const mat = own(new THREE.MeshBasicMaterial({ color: '#3a1a1a' }));
     bulbs.push(mat);
     const bulb = new THREE.Mesh(bulbGeo, mat);
     const a = i * SEGMENT_ANGLE;
-    bulb.position.set(Math.sin(a) * (WHEEL_RADIUS + 0.06), Math.cos(a) * (WHEEL_RADIUS + 0.06), 0.1);
+    bulb.position.set(Math.sin(a) * (WHEEL_RADIUS + 0.07), Math.cos(a) * (WHEEL_RADIUS + 0.07), 0.12);
     wheelHolder.add(bulb);
   }
 
   const pointer = new THREE.Group();
-  pointer.position.set(0, WHEEL_RADIUS + 0.2, 0.12);
+  pointer.position.set(0, WHEEL_RADIUS + 0.26, 0.14);
   wheelHolder.add(pointer);
   const flapper = mesh(
-    new THREE.ConeGeometry(0.085, 0.26, 3),
+    new THREE.ConeGeometry(0.11, 0.34, 3),
     own(new THREE.MeshStandardMaterial({ color: '#e0203a', emissive: '#c01030', emissiveIntensity: 0.6, roughness: 0.4 })),
     pointer,
     false,
   );
   flapper.rotation.z = Math.PI;
-  flapper.position.y = -0.13;
+  flapper.position.y = -0.17;
 
   /* ---- table ---------------------------------------------------------- */
   const tableZ = 0.35;
