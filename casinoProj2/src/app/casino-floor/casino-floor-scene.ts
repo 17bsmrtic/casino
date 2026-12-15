@@ -23,9 +23,9 @@ const EYE_HEIGHT = 1.65;
 const PLAYER_RADIUS = 0.35;
 const WALK_SPEED = 3.2;
 const RUN_SPEED = 5.6;
-const BOUNDS = { minX: -10.2, maxX: 10.2, minZ: -12.6, maxZ: 7.4 };
+const BOUNDS = { minX: -15.2, maxX: 15.2, minZ: -18.6, maxZ: 10.4 };
 
-const ROOM = { halfW: 12, backZ: -14, frontZ: 8, height: 4.6 };
+const ROOM = { halfW: 17, backZ: -20, frontZ: 11, height: 4.6 };
 const TABLE_POS = new THREE.Vector3(0, 0, -6);
 const SEAT_POS = new THREE.Vector3(0, 0, -4.45);
 const DEALER_POS = new THREE.Vector3(0, 0, -7.2);
@@ -35,7 +35,7 @@ const FRUIT_VIEW = new THREE.Vector3(-4.0, 1.7, -3.4);
 
 const UPPER_ARM = 0.34;
 const FORE_ARM = 0.36;
-const START_POS = new THREE.Vector3(0, EYE_HEIGHT, 5.6);
+const START_POS = new THREE.Vector3(0, EYE_HEIGHT, 9.2);
 
 interface Box {
   x: number;
@@ -143,6 +143,8 @@ export class CasinoFloorScene {
   private waved = false;
   private blinkIn = 3;
   private blinkLeft = 0;
+  private guardHead?: THREE.Group;
+  private guardTorso?: THREE.Mesh;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -163,7 +165,10 @@ export class CasinoFloorScene {
     this.buildRoulette();
     this.buildBlackjackTable(TABLE_POS, 0, true);
     this.buildBlackjackTable(v3(6.8, 0, -5.2), -0.4, false);
+    this.buildBlackjackTable(v3(11.5, 0, 3), -0.9, false);
+    this.buildBlackjackTable(v3(-12, 0, 4.5), 0.9, false);
     this.buildFruitStation();
+    this.buildVipStairs();
     this.buildDealer();
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -420,6 +425,11 @@ export class CasinoFloorScene {
   }
 
   private stepProps(): void {
+    if (this.guardHead && this.guardTorso) {
+      // slow breathing and a watchful scan of the room
+      this.guardTorso.scale.y = 1 + Math.sin(this.time * 1.5) * 0.012;
+      this.guardHead.rotation.y = Math.sin(this.time * 0.35) * 0.5;
+    }
     this.slotScreens.forEach((m, i) => {
       m.emissiveIntensity = 0.8 + 0.2 * Math.sin(this.time * 3 + i * 1.7);
     });
@@ -668,12 +678,12 @@ export class CasinoFloorScene {
     const discs = new THREE.InstancedMesh(
       discGeo,
       this.own(new THREE.MeshBasicMaterial({ color: '#ffe3b0' })),
-      7 * 7,
+      15 * 11,
     );
     const m4 = new THREE.Matrix4();
     let n = 0;
-    for (let x = -9; x <= 9; x += 3) {
-      for (let z = -12; z <= 6; z += 3) {
+    for (let x = -14; x <= 14; x += 2) {
+      for (let z = -18; z <= 9; z += 3) {
         m4.setPosition(x, ROOM.height - 0.01, z);
         discs.setMatrixAt(n++, m4);
       }
@@ -723,6 +733,10 @@ export class CasinoFloorScene {
       [0, 3.6, 3.5, 70],
       [-6, 3.4, -9.5, 60],
       [6, 3.4, -9.5, 60],
+      [-12, 3.6, 3, 55],
+      [12, 3.6, 3, 55],
+      [10, 3.6, -14, 55],
+      [-10, 3.6, -9, 45],
     ];
     for (const [x, y, z, power] of spots) {
       const light = new THREE.PointLight(warm, power, 0, 2);
@@ -734,7 +748,7 @@ export class CasinoFloorScene {
     const brass = this.std('#d2a94f', 0.35, 0.8);
     const glow = this.own(new THREE.MeshBasicMaterial({ color: '#ffe6b8' }));
     const bulbGeo = this.own(new THREE.SphereGeometry(0.06, 10, 8));
-    for (const z of [0.5, -9.5]) {
+    for (const z of [0.5, -9.5, -16, 7]) {
       const group = new THREE.Group();
       group.position.set(0, 3.7, z);
       this.scene.add(group);
@@ -801,7 +815,7 @@ export class CasinoFloorScene {
   private buildPillars(): void {
     const marble = this.std('#d9d2c4', 0.35);
     const brass = this.std('#d2a94f', 0.35, 0.8);
-    for (const [x, z] of [[-7.5, 1.5], [7.5, 1.5], [-7.5, -9.5], [7.5, -9.5]]) {
+    for (const [x, z] of [[-7.5, 1.5], [7.5, 1.5], [-7.5, -9.5], [7.5, -9.5], [-13, 1.5], [13, 1.5], [-13, -9.5], [13, -9.5], [-13, 7], [13, 7], [7.5, -15.5], [0, -15.5]]) {
       const group = new THREE.Group();
       group.position.set(x, 0, z);
       this.scene.add(group);
@@ -862,9 +876,9 @@ export class CasinoFloorScene {
 
     let index = 0;
     for (const side of [-1, 1]) {
-      for (let z = -12.6; z <= 5.4; z += 1.3) {
+      for (let z = -18.6; z <= 9.4; z += 1.3) {
         const machine = new THREE.Group();
-        machine.position.set(side * 11.5, 0, z);
+        machine.position.set(side * 16.5, 0, z);
         machine.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
         this.scene.add(machine);
 
@@ -1047,6 +1061,310 @@ export class CasinoFloorScene {
     for (const side of [-1, 1]) {
       this.colliders.push({ x: FRUIT_POS.x + side * 1.92, z: FRUIT_POS.z - 1.1, hx: 0.3, hz: 0.65 });
     }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /*  VIP stairs, rope and bodyguard                                        */
+  /* ---------------------------------------------------------------------- */
+
+  private buildVipStairs(): void {
+    const carpet = this.std('#7a1d2e', 0.85);
+    const wood = this.std('#2b160f', 0.5);
+    const brass = this.std('#d2a94f', 0.3, 0.85);
+    const marble = this.std('#d9d2c4', 0.35);
+    const sx = -11.6; // stair centre x (back-left corner)
+    const sw = 2.0; // stair width
+    const steps = 12;
+    const rise = 0.19;
+    const run = 0.2;
+    const slabTop = steps * rise; // 2.28
+    const frontZ = ROOM.backZ + 2.4; // edge of the upper floor
+    const bottomZ = frontZ + steps * run; // where the first step starts
+
+    // upper floor along the back wall
+    const x0 = -ROOM.halfW + 0.05;
+    const x1 = -7.4;
+    const slab = this.add(new THREE.BoxGeometry(x1 - x0, 0.22, frontZ - ROOM.backZ), marble);
+    slab.position.set((x0 + x1) / 2, slabTop - 0.11, (frontZ + ROOM.backZ) / 2);
+    const floorTop = this.add(
+      new THREE.BoxGeometry(x1 - x0 - 0.1, 0.02, frontZ - ROOM.backZ - 0.1),
+      carpet,
+      this.scene,
+      false,
+    );
+    floorTop.position.set((x0 + x1) / 2, slabTop + 0.011, (frontZ + ROOM.backZ) / 2);
+    const trim = this.add(new THREE.BoxGeometry(x1 - x0, 0.08, 0.1), brass, this.scene, false);
+    trim.position.set((x0 + x1) / 2, slabTop - 0.2, frontZ + 0.04);
+    // support columns under the front edge
+    for (const x of [x0 + 0.4, -10.2, x1 - 0.15]) {
+      this.add(new THREE.CylinderGeometry(0.1, 0.1, slabTop - 0.22, 14), marble).position.set(x, (slabTop - 0.22) / 2, frontZ + 0.2);
+    }
+
+    // steps
+    const stepGeo = this.own(new THREE.BoxGeometry(sw, 1, run));
+    const nosingGeo = this.own(new THREE.BoxGeometry(sw, 0.025, 0.035));
+    for (let i = 0; i < steps; i++) {
+      const h = (i + 1) * rise;
+      const m = new THREE.Mesh(stepGeo, carpet);
+      m.scale.y = h;
+      m.position.set(sx, h / 2, bottomZ - i * run - run / 2);
+      m.castShadow = m.receiveShadow = true;
+      this.scene.add(m);
+      const n = new THREE.Mesh(nosingGeo, brass);
+      n.position.set(sx, h + 0.002, bottomZ - i * run - 0.02 + 0.0);
+      this.scene.add(n);
+    }
+
+    // side rails of the stairs and the balustrade of the upper floor
+    const railY = 0.95;
+    const post = this.own(new THREE.CylinderGeometry(0.03, 0.03, railY, 8));
+    const ball = this.own(new THREE.SphereGeometry(0.05, 10, 8));
+    const bar = (x0b: number, z0b: number, y0b: number, x1b: number, z1b: number, y1b: number) => {
+      const a = v3(x0b, y0b, z0b);
+      const b = v3(x1b, y1b, z1b);
+      const len = a.distanceTo(b);
+      const m = this.add(new THREE.CylinderGeometry(0.025, 0.025, len, 8), brass, this.scene, false);
+      m.position.copy(a).add(b).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(v3(0, 1, 0), b.clone().sub(a).normalize());
+    };
+    for (const side of [-1, 1]) {
+      const x = sx + side * (sw / 2 + 0.06);
+      // sloped hand rail
+      bar(x, bottomZ, railY, x, frontZ, slabTop + railY);
+      for (let i = 0; i <= steps; i += 3) {
+        const z = bottomZ - i * run;
+        const base = i * rise;
+        const p = new THREE.Mesh(post, brass);
+        p.position.set(x, base + railY / 2, z);
+        this.scene.add(p);
+      }
+      const b = new THREE.Mesh(ball, brass);
+      b.position.set(x, railY + 0.05, bottomZ);
+      this.scene.add(b);
+    }
+    // balustrade along the upper edge (leaving the gap at the stair top)
+    const edge = (xa: number, xb: number) => {
+      bar(xa, frontZ + 0.04, slabTop + railY, xb, frontZ + 0.04, slabTop + railY);
+      const n = Math.max(2, Math.round((xb - xa) / 0.35));
+      for (let k = 0; k <= n; k++) {
+        const p = new THREE.Mesh(post, brass);
+        p.position.set(xa + ((xb - xa) * k) / n, slabTop + railY / 2, frontZ + 0.04);
+        this.scene.add(p);
+      }
+    };
+    edge(x0 + 0.05, sx - sw / 2 - 0.06);
+    edge(sx + sw / 2 + 0.06, x1 - 0.05);
+
+    // doorway on the back wall with velvet curtains and a glow from the lounge
+    const doorW = 1.9;
+    const doorH = 1.6;
+    const doorY = slabTop + doorH / 2 + 0.05;
+    const [glowCanvas, gg] = makeCanvas(64, 128);
+    const grad = gg.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0, '#ffcf8a');
+    grad.addColorStop(1, '#7a2b1f');
+    gg.fillStyle = grad;
+    gg.fillRect(0, 0, 64, 128);
+    const glow = this.add(
+      new THREE.PlaneGeometry(doorW, doorH),
+      this.own(new THREE.MeshBasicMaterial({ map: this.texture(glowCanvas) })),
+      this.scene,
+      false,
+    );
+    glow.position.set(sx, doorY, ROOM.backZ + 0.03);
+    const frameMat = brass;
+    this.add(new THREE.BoxGeometry(doorW + 0.3, 0.14, 0.1), frameMat, this.scene, false).position.set(sx, doorY + doorH / 2 + 0.07, ROOM.backZ + 0.06);
+    for (const side of [-1, 1]) {
+      this.add(new THREE.BoxGeometry(0.14, doorH + 0.14, 0.1), frameMat, this.scene, false).position.set(
+        sx + side * (doorW / 2 + 0.07),
+        doorY,
+        ROOM.backZ + 0.06,
+      );
+      const curtain = this.add(new THREE.BoxGeometry(0.55, doorH + 0.1, 0.14), this.std('#6e0f26', 0.9), this.scene, false);
+      curtain.position.set(sx + side * (doorW / 2 - 0.2), doorY, ROOM.backZ + 0.1);
+    }
+
+    // sign above the door
+    const [signCanvas, sg] = makeCanvas(768, 192);
+    sg.fillStyle = '#14100d';
+    sg.fillRect(0, 0, 768, 192);
+    sg.strokeStyle = '#d2a94f';
+    sg.lineWidth = 8;
+    sg.strokeRect(10, 10, 748, 172);
+    sg.fillStyle = '#e9c46a';
+    sg.textAlign = 'center';
+    sg.textBaseline = 'middle';
+    sg.font = '700 96px Georgia, serif';
+    sg.fillText('VIP LOUNGE', 384, 100);
+    const sign = this.add(
+      new THREE.PlaneGeometry(1.9, 0.475),
+      this.own(new THREE.MeshBasicMaterial({ map: this.texture(signCanvas) })),
+      this.scene,
+      false,
+    );
+    sign.position.set(sx, slabTop + doorH + 0.5, ROOM.backZ + 0.05);
+
+    // lights for the balcony
+    const up = new THREE.PointLight('#ffcf94', 14, 0, 2);
+    up.position.set(sx, slabTop + 1.6, frontZ - 0.8);
+    this.scene.add(up);
+
+    // stanchions and the velvet rope across the foot of the stairs
+    const ropeZ = bottomZ + 0.55;
+    const leftX = sx - sw / 2 - 0.2;
+    const rightX = sx + sw / 2 + 0.2;
+    const stanchion = (x: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, ropeZ);
+      this.scene.add(g);
+      this.add(new THREE.CylinderGeometry(0.17, 0.19, 0.04, 24), brass, g).position.y = 0.02;
+      this.add(new THREE.CylinderGeometry(0.03, 0.03, 0.92, 12), brass, g).position.y = 0.48;
+      this.add(new THREE.SphereGeometry(0.06, 16, 12), brass, g).position.y = 0.96;
+    };
+    stanchion(leftX);
+    stanchion(rightX);
+    const ropeMat = this.std('#a50f2c', 0.8);
+    const curve = new THREE.CatmullRomCurve3([
+      v3(leftX, 0.9, ropeZ),
+      v3(leftX + (rightX - leftX) * 0.25, 0.76, ropeZ),
+      v3((leftX + rightX) / 2, 0.72, ropeZ),
+      v3(leftX + (rightX - leftX) * 0.75, 0.76, ropeZ),
+      v3(rightX, 0.9, ropeZ),
+    ]);
+    this.add(new THREE.TubeGeometry(curve, 32, 0.028, 10), ropeMat, this.scene, false);
+    for (const x of [leftX, rightX]) {
+      this.add(new THREE.SphereGeometry(0.04, 10, 8), brass, this.scene, false).position.set(x, 0.88, ropeZ);
+    }
+
+    // the bodyguard stands just beside the rope
+    this.buildBodyguard(v3(rightX + 0.75, 0, ropeZ + 0.1));
+
+    // blocked: the whole staircase, the upper floor and the rope
+    this.colliders.push({ x: sx, z: (bottomZ + frontZ) / 2 + 0.2, hx: sw / 2 + 0.2, hz: (bottomZ - frontZ) / 2 + 0.2 });
+    this.colliders.push({ x: sx, z: ropeZ, hx: sw / 2 + 0.3, hz: 0.15 });
+    this.colliders.push({ x: (x0 + x1) / 2, z: (frontZ + ROOM.backZ) / 2, hx: (x1 - x0) / 2, hz: (frontZ - ROOM.backZ) / 2 });
+  }
+
+  private buildBodyguard(at: THREE.Vector3): void {
+    const suit = this.std('#0b0c0f', 0.62);
+    const suitLight = this.std('#17181d', 0.55);
+    const shirt = this.std('#f3f1ea', 0.55);
+    const skin = this.std('#8a5a3d', 0.6);
+    const skinDark = this.std('#6f452d', 0.7);
+    const shoe = this.std('#050505', 0.25, 0.15);
+    const lens = this.own(new THREE.MeshStandardMaterial({ color: '#030303', roughness: 0.05, metalness: 0.95 }));
+    const g = new THREE.Group();
+    g.position.copy(at);
+    g.rotation.y = 0.45; // faces out into the room, toward the player
+    g.scale.set(1.14, 1.08, 1.14);
+    this.scene.add(g);
+
+    const part = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x: number, y: number, z: number) => {
+      const m = this.add(this.own(geo), mat, parent);
+      m.position.set(x, y, z);
+      return m;
+    };
+    const cap = (r: number, len: number) => new THREE.CapsuleGeometry(r, len, 6, 16);
+
+    // legs, trouser break over polished shoes, feet shoulder-width apart
+    for (const s of [-1, 1]) {
+      const leg = part(new THREE.CylinderGeometry(0.115, 0.095, 0.92, 16), suit, g, s * 0.17, 0.52, 0);
+      leg.rotation.z = -s * 0.03;
+      const shoeM = part(cap(0.065, 0.2), shoe, g, s * 0.185, 0.06, 0.07);
+      shoeM.rotation.x = Math.PI / 2;
+      shoeM.scale.set(1.2, 1, 0.8);
+    }
+    // hips and torso: a broad chest tapering to the waist
+    const hips = part(cap(0.2, 0.1), suit, g, 0, 1.0, 0);
+    hips.scale.set(1.3, 1, 0.8);
+    const waist = part(new THREE.CylinderGeometry(0.3, 0.26, 0.3, 20), suit, g, 0, 1.15, 0);
+    waist.scale.set(1.2, 1, 0.75);
+    const chest = part(new THREE.SphereGeometry(0.34, 24, 18), suit, g, 0, 1.46, 0);
+    chest.scale.set(1.28, 1.0, 0.72);
+    // trapezius and shoulders
+    const traps = part(new THREE.SphereGeometry(0.2, 16, 12), suit, g, 0, 1.72, -0.01);
+    traps.scale.set(1.5, 0.55, 0.9);
+    for (const s of [-1, 1]) part(new THREE.SphereGeometry(0.13, 18, 14), suit, g, s * 0.45, 1.64, 0);
+    // open jacket: shirt, tie, lapels, collar, pocket square, buttons
+    part(new THREE.BoxGeometry(0.17, 0.5, 0.02), shirt, g, 0, 1.46, 0.245);
+    const tie = part(new THREE.BoxGeometry(0.05, 0.42, 0.015), this.std('#1b0a10', 0.4), g, 0, 1.4, 0.258);
+    tie.rotation.x = -0.03;
+    for (const s of [-1, 1]) {
+      const lapel = part(new THREE.BoxGeometry(0.07, 0.5, 0.02), suitLight, g, s * 0.115, 1.5, 0.248);
+      lapel.rotation.z = s * 0.22;
+      const collar = part(new THREE.BoxGeometry(0.07, 0.04, 0.02), shirt, g, s * 0.055, 1.73, 0.19);
+      collar.rotation.z = -s * 0.4;
+    }
+    part(new THREE.BoxGeometry(0.05, 0.03, 0.01), shirt, g, -0.22, 1.5, 0.245);
+    for (const y of [1.18, 1.06]) part(new THREE.CylinderGeometry(0.012, 0.012, 0.01, 10), suitLight, g, 0, y, 0.215).rotation.x = Math.PI / 2;
+    // arms crossed over the chest, fists tucked on the biceps, white cuffs
+    for (const s of [-1, 1]) {
+      const upper = part(cap(0.095, 0.3), suit, g, s * 0.5, 1.42, 0.03);
+      upper.rotation.z = s * 0.1;
+      const fore = part(cap(0.078, 0.42), suit, g, 0, 1.27 + s * 0.045, 0.27 + (s > 0 ? 0.03 : 0));
+      fore.rotation.z = Math.PI / 2 + s * 0.08;
+      part(new THREE.CylinderGeometry(0.068, 0.068, 0.025, 14), shirt, g, -s * 0.27, 1.27 + s * 0.045 - s * 0.005, 0.27 + (s > 0 ? 0.03 : 0)).rotation.z = Math.PI / 2;
+      const fist = part(new THREE.SphereGeometry(0.075, 14, 12), skin, g, -s * 0.38, 1.27 + s * 0.04, 0.29 + (s > 0 ? 0.03 : 0));
+      fist.scale.set(1.1, 0.9, 0.95);
+    }
+    // thick neck
+    const neck = part(new THREE.CylinderGeometry(0.115, 0.14, 0.16, 18), skin, g, 0, 1.82, 0);
+    neck.scale.z = 0.95;
+    // head
+    const head = new THREE.Group();
+    head.position.set(0, 1.99, 0.01);
+    g.add(head);
+    this.guardHead = head;
+    const skull = part(new THREE.SphereGeometry(0.15, 32, 24), skin, head, 0, 0.02, 0);
+    skull.scale.set(1.0, 1.12, 1.08);
+    const jaw = part(cap(0.1, 0.07), skin, head, 0, -0.09, 0.03);
+    jaw.rotation.z = Math.PI / 2;
+    jaw.scale.set(1, 1, 0.95);
+    const chin = part(new THREE.SphereGeometry(0.06, 14, 10), skin, head, 0, -0.145, 0.07);
+    chin.scale.set(1.2, 0.8, 1);
+    // stubble over the lower face
+    const stubble = part(
+      new THREE.SphereGeometry(0.153, 28, 14, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.35),
+      this.own(new THREE.MeshStandardMaterial({ color: '#1b120d', roughness: 1, transparent: true, opacity: 0.5 })),
+      head,
+      0,
+      0.02,
+      0,
+    );
+    stubble.scale.set(1.01, 1.12, 1.09);
+    for (const s of [-1, 1]) {
+      const ear = part(new THREE.SphereGeometry(0.035, 12, 10), skinDark, head, s * 0.15, 0, -0.005);
+      ear.scale.set(0.5, 1.1, 0.85);
+    }
+    // nose, brow ridge, mouth
+    part(new THREE.BoxGeometry(0.035, 0.07, 0.04), skin, head, 0, -0.025, 0.165).rotation.x = 0.25;
+    part(new THREE.SphereGeometry(0.03, 10, 8), skin, head, 0, -0.06, 0.178);
+    const brow = part(new THREE.BoxGeometry(0.27, 0.03, 0.05), skinDark, head, 0, 0.075, 0.14);
+    brow.rotation.x = -0.15;
+    const mouth = part(new THREE.BoxGeometry(0.085, 0.011, 0.01), this.std('#2a1410', 0.8), head, 0, -0.105, 0.155);
+    mouth.rotation.z = 0.04;
+    // wraparound sunglasses
+    for (const s of [-1, 1]) {
+      const l = part(new THREE.SphereGeometry(0.06, 20, 14), lens, head, s * 0.07, 0.035, 0.148);
+      l.scale.set(1.05, 0.72, 0.28);
+      const rim = part(new THREE.TorusGeometry(0.06, 0.006, 8, 24), this.std('#111', 0.3, 0.6), head, s * 0.07, 0.035, 0.158);
+      rim.scale.set(1.05, 0.72, 1);
+      const arm = part(new THREE.BoxGeometry(0.01, 0.014, 0.14), this.std('#111', 0.3, 0.6), head, s * 0.145, 0.04, 0.085);
+      arm.rotation.y = s * 0.12;
+    }
+    part(new THREE.BoxGeometry(0.04, 0.01, 0.012), this.std('#111', 0.3, 0.6), head, 0, 0.045, 0.165);
+    // earpiece and coiled wire disappearing into the collar
+    const earMat = this.std('#1a1a1a', 0.4);
+    part(new THREE.SphereGeometry(0.016, 8, 6), earMat, head, -0.158, -0.005, 0.02);
+    const wire = new THREE.CatmullRomCurve3([
+      v3(-0.155, 1.99, 0.02),
+      v3(-0.185, 1.9, -0.02),
+      v3(-0.15, 1.8, -0.03),
+      v3(-0.13, 1.72, 0.04),
+      v3(-0.1, 1.66, 0.14),
+    ]);
+    this.add(this.own(new THREE.TubeGeometry(wire, 20, 0.006, 6)), earMat, g, false);
+    this.guardTorso = chest;
   }
 
   private buildBlackjackTable(at: THREE.Vector3, rotY: number, hero: boolean): void {
