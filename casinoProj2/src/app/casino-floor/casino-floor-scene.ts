@@ -11,6 +11,8 @@ export interface FloorCallbacks {
   onPrompt(text: string | null): void;
   /** True while the mouse is captured for looking around. */
   onLock(locked: boolean): void;
+  /** Called when a finger first touches the view (touch screens never lock the pointer). */
+  onTouch?(): void;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -280,6 +282,7 @@ export class CasinoFloorScene {
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (this.sit) return;
     if (e.pointerType === 'touch') {
+      this.cb.onTouch?.();
       const rect = this.canvas.getBoundingClientRect();
       const role = e.clientX - rect.left < rect.width / 2 ? 'move' : 'look';
       this.touches.set(e.pointerId, { role, x: e.clientX, y: e.clientY });

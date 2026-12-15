@@ -89,7 +89,20 @@ canvas {
   border: 2px solid var(--brass);
   border-radius: 0.75rem;
   background: rgba(18, 7, 9, 0.86);
-  pointer-events: none;
+  pointer-events: auto;
+}
+
+.got-it {
+  display: block;
+  min-height: 2.75rem;
+  margin: 0.75rem auto 0;
+  padding: 0 1.5rem;
+  border: 2px solid var(--brass);
+  border-radius: 0.5rem;
+  background: var(--brass);
+  color: #1b0a0d;
+  font: 600 1rem var(--serif);
+  cursor: pointer;
 }
 
 .help h2 {

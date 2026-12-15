@@ -45,6 +45,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       this.zone.runOutsideAngular(() => {
         this.scene = new CasinoFloorScene(canvas, {
           onPrompt: (text) => this.zone.run(() => this.prompt.set(text)),
+          onTouch: () => this.zone.run(() => this.showHelp.set(false)),
           onLock: (locked) =>
             this.zone.run(() => {
               this.locked.set(locked);
@@ -65,6 +66,10 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     this.resizeObserver?.disconnect();
     this.scene?.dispose();
+  }
+
+  protected closeHelp(): void {
+    this.showHelp.set(false);
   }
 
   @HostListener('window:keydown', ['$event'])
