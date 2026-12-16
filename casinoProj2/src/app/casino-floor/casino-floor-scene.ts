@@ -1733,6 +1733,43 @@ export class CasinoFloorScene {
       this.add(new THREE.BoxGeometry(0.05, 1.1, lenZ), mahogany, this.scene, false).position.set(eastX - 0.085, 0.55, cz);
       this.add(new THREE.BoxGeometry(0.08, 0.05, lenZ), brass, this.scene, false).position.set(eastX - 0.1, 1.12, cz);
     }
+    // the famous painting of dogs playing poker, hung in a gilt frame in the middle of the back wall (behind the dealer)
+    {
+      const pw = 3.2;
+      const ph = (pw * 780) / 1378;
+      const py = 2.7;
+      const pz = ROOM.backZ + 0.09;
+      const gilt = this.std('#b8892f', 0.35, 0.8);
+      const fw = 0.15;
+      const frameBox = (w: number, h: number, x: number, y: number) => {
+        this.add(new THREE.BoxGeometry(w, h, 0.07), gilt, this.scene, false).position.set(cx + x, py + y, pz);
+      };
+      frameBox(pw + fw * 2, fw, 0, ph / 2 + fw / 2);
+      frameBox(pw + fw * 2, fw, 0, -ph / 2 - fw / 2);
+      frameBox(fw, ph, -pw / 2 - fw / 2, 0);
+      frameBox(fw, ph, pw / 2 + fw / 2, 0);
+      const canvasMat = this.own(new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.7 }));
+      const art = this.add(new THREE.PlaneGeometry(pw, ph), canvasMat, this.scene, false);
+      art.position.set(cx, py, pz + 0.03);
+      new THREE.TextureLoader().load('assets/dogs-poker.jpg', (tex) => {
+        this.own(tex);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+        canvasMat.map = tex;
+        canvasMat.color.set(0xffffff);
+        // lit like a gallery picture so it reads clearly in the dim room
+        canvasMat.emissive.set(0xffffff);
+        canvasMat.emissiveMap = tex;
+        canvasMat.emissiveIntensity = 0.5;
+        canvasMat.needsUpdate = true;
+      });
+      // a brass picture lamp above the frame
+      const lampY = py + ph / 2 + fw + 0.12;
+      this.add(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 12).rotateZ(Math.PI / 2), brass, this.scene, false).position.set(cx, lampY, pz + 0.17);
+      for (const sx of [-0.45, 0.45]) {
+        this.add(new THREE.BoxGeometry(0.03, 0.03, 0.17), brass, this.scene, false).position.set(cx + sx, lampY - 0.02, pz + 0.09);
+      }
+    }
     // lintel and sign over the doorway
     const lintelH = H - 2.9;
     const lintel = this.add(new THREE.BoxGeometry(doorHalf * 2 + 0.01, lintelH, 0.2), wallMat, this.scene, false);
