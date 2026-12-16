@@ -68,6 +68,9 @@ export interface ArmRigOptions {
 
 /** Maximum forward slide (metres, model +z) for lean = 1. */
 export const MAX_LEAN = 0.12;
+/** Maximum forward bend of the body (radians) for lean = 1, and the height of the hips above the seat (model space). */
+export const MAX_BEND = 0.34;
+const HIP_Y = 0.05;
 
 const HELD_PROPS = new Set(['Q_Card0', 'Q_CardB0', 'Q_CardG0']);
 
@@ -205,7 +208,7 @@ export function createArmRig(
 
   // --- runtime state ------------------------------------------------------------------------------
   let grip = 0;
-  let leanApplied = 0; // metres currently added to model.position along model +z
+  let leanApplied = 0; // current bend (0..1)
   let disposed = false;
 
   function writeBones(): void {
@@ -215,14 +218,20 @@ export function createArmRig(
     }
   }
 
+  // The body bends forward from the hips (a rotation about the model's x axis) instead of sliding: 0..1 -> 0..MAX_BEND.
+  const basePos = model.position.clone();
+  const baseQuat = model.quaternion.clone();
+  const bendQ = new THREE.Quaternion();
+  const bendAxis = new THREE.Vector3(1, 0, 0);
   function applyLeanTo(newLean: number): void {
-    if (!applyLean) return;
-    const d = newLean - leanApplied;
-    if (d === 0) return;
-    // local +z of the model expressed in the model's parent space
-    _v1.set(0, 0, d).multiply(model.scale).applyQuaternion(model.quaternion);
-    model.position.add(_v1);
+    if (!applyLean || newLean === leanApplied) return;
     leanApplied = newLean;
+    const th = newLean * MAX_BEND;
+    bendQ.setFromAxisAngle(bendAxis, th);
+    model.quaternion.copy(baseQuat).multiply(bendQ);
+    // keep the hips where they are: p = pivot - R * pivot, the pivot being at height HIP_Y on the model's own axis
+    _v1.set(0, HIP_Y * (1 - Math.cos(th)), -HIP_Y * Math.sin(th)).multiply(model.scale).applyQuaternion(baseQuat);
+    model.position.copy(basePos).add(_v1);
   }
 
   function modelSpacePoint(out: THREE.Vector3): THREE.Vector3 {
@@ -255,7 +264,7 @@ export function createArmRig(
     },
     setPose(target, weight, lean) {
       if (disposed) return;
-      applyLeanTo(Math.min(1, Math.max(0, lean)) * MAX_LEAN);
+      applyLeanTo(Math.min(1, Math.max(0, lean)));
       if (weight <= 1e-5) {
         solver.solve(0, 0, 0, 0, grip);
       } else {

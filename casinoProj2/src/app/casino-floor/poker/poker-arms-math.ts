@@ -93,7 +93,7 @@ export const ARM_DEFS: Record<ArmSeat, ArmDef> = {
     sleeveWrist: true,
     maxStretch: 1.4,
     flatten: 1,
-    poleHint: [-0.9, 0.15, 0],
+    poleHint: [-0.7, -0.3, 0],
     poleHintAmount: 0.6,
     parts: [
       { name: 'Shoulder-1', bind: 'S' },
@@ -123,7 +123,7 @@ export const ARM_DEFS: Record<ArmSeat, ArmDef> = {
     sleeveWrist: true,
     maxStretch: 1.25,
     flatten: 1,
-    poleHint: [-0.9, 0.15, 0],
+    poleHint: [-0.7, -0.3, 0],
     poleHintAmount: 0.6,
     parts: [
       { name: 'F_Sleeve-1', bind: 'tube' },
@@ -161,7 +161,7 @@ export const ARM_DEFS: Record<ArmSeat, ArmDef> = {
     sleeveWrist: true,
     maxStretch: 1.45,
     flatten: 1,
-    poleHint: [-0.9, 0.15, 0],
+    poleHint: [-0.7, -0.3, 0],
     poleHintAmount: 0.6,
     parts: [
       { name: 'W_SleeveL', bind: 'tube' },
@@ -191,7 +191,7 @@ export const ARM_DEFS: Record<ArmSeat, ArmDef> = {
     sleeveWrist: false,
     maxStretch: 1.8,
     flatten: 1,
-    poleHint: [-0.9, 0.15, 0],
+    poleHint: [-0.7, -0.3, 0],
     poleHintAmount: 0.6,
     parts: [
       { name: 'Q_SleeveL', bind: 'tube' },

@@ -79,7 +79,9 @@ const WRIST_BACK: Readonly<Record<SeatId, number>> = { pug: 0.06, whale: 0.2, fo
 /** Seats whose authored resting arm lies inside the rail: resting hand (character-local x, world y, d) set by IK. */
 const IK_REST: Partial<Record<SeatId, [number, number, number]>> = { pug: [-0.2, 1.0, 0.5], fox: [-0.2, 1.0, 0.5] };
 /** Seconds of each part of a bet: reach, grab, push forward, let go, return. */
-const REACH = { reach: 0.42, grab: 0.2, push: 0.45, rel: 0.12, back: 0.45 };
+const REACH = { reach: 0.55, grab: 0.25, push: 0.55, rel: 0.15, back: 0.6 };
+/** How far each character bends forward to reach (the whale is round and leans least). */
+const BEND_SCALE: Readonly<Record<SeatId, number>> = { pug: 1, whale: 0.6, fox: 1, fish: 1, player: 0 };
 const NO_ARM = { reach: 0.04, grab: 0.1, push: 0.45, rel: 0.05, back: 0 };
 
 interface Frame {
@@ -1045,6 +1047,9 @@ export class PokerTableView {
   }
 
   /** Where the resting hand is (table space): the authored pose, or the IK rest on top of the rail. */
+  private readonly leanCur: Partial<Record<SeatId, number>> = {};
+  private readonly gripCur: Partial<Record<SeatId, number>> = {};
+
   private restPoint(seat: SeatId, out: THREE.Vector3): THREE.Vector3 {
     const rig = this.arms[seat];
     const ik = IK_REST[seat];
@@ -1061,6 +1066,11 @@ export class PokerTableView {
   private poseRest(seat: SeatId): void {
     const rig = this.arms[seat];
     if (!rig) return;
+    this.leanCur[seat] = 0;
+    if (this.gripCur[seat]) {
+      this.gripCur[seat] = 0;
+      rig.setGrip(0);
+    }
     if (IK_REST[seat]) rig.setPose(this.restPoint(seat, this.tmpA), 1, 0);
     else rig.setPose(this.tmpA.set(0, 0, 0), 0, 0);
   }
@@ -1386,8 +1396,22 @@ export class PokerTableView {
       }
       const w = ik ? 1 : Math.min(1, a * 4);
       const sh = this.shoulder0[seat];
-      const lean = sh ? clamp01((sh.distanceTo(target) - rig.naturalReach * 0.85) / 0.14) * w : 0;
+      // people lean in to put chips out, a little less for a check or a fold; further when the chips are further away
+      const minLean = (g.kind === 'chips' ? 0.5 : g.kind === 'fold' ? 0.3 : 0.15) * a;
+      const leanT = Math.max(sh ? clamp01((sh.distanceTo(target) - rig.naturalReach * 0.8) / 0.2) * w : 0, minLean);
+      // the body eases forward (and back) from the hips; it never jumps
+      const cur = this.leanCur[seat] ?? 0;
+      const lean = cur + (Math.min(1, leanT * BEND_SCALE[seat]) - cur) * Math.min(1, dt * 6);
+      this.leanCur[seat] = lean;
       rig.setPose(target, w, lean);
+      // the fingers close round the chips while they are carried
+      const gripT = g.kind === 'chips' && g.grabbed && !g.released ? 1 : 0;
+      const gripC = this.gripCur[seat] ?? 0;
+      const grip = gripC + (gripT - gripC) * Math.min(1, dt * 12);
+      if (Math.abs(grip - gripC) > 0.002) {
+        this.gripCur[seat] = grip;
+        rig.setGrip(grip);
+      }
     }
     return false;
   }
