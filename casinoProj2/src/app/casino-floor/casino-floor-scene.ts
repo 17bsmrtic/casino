@@ -1526,6 +1526,74 @@ export class CasinoFloorScene {
       this.add(new THREE.SphereGeometry(0.04, 10, 8), brass, this.scene, false).position.set(x, 0.88, ropeZ);
     }
 
+    // the entry requirement, on a standing sign beside the rope (the bodyguard is on the other side)
+    {
+      const [kc, kg] = makeCanvas(1024, 768);
+      const grad = kg.createLinearGradient(0, 0, 0, 768);
+      grad.addColorStop(0, '#2a1016');
+      grad.addColorStop(1, '#0d0608');
+      kg.fillStyle = grad;
+      kg.fillRect(0, 0, 1024, 768);
+      kg.strokeStyle = '#d2a94f';
+      kg.lineWidth = 14;
+      kg.strokeRect(24, 24, 976, 720);
+      kg.lineWidth = 3;
+      kg.strokeRect(50, 50, 924, 668);
+      kg.textAlign = 'center';
+      kg.textBaseline = 'middle';
+      // every line is shrunk until it fits inside the inner frame (with a margin)
+      const fit = (text: string, y: number, weight: string, size: number, color: string, maxW = 700) => {
+        kg.font = `${weight} ${size}px Georgia, serif`;
+        const w = kg.measureText(text).width;
+        const px = w > maxW ? Math.floor((size * maxW) / w) : size;
+        kg.font = `${weight} ${px}px Georgia, serif`;
+        kg.fillStyle = color;
+        kg.fillText(text, 512, y);
+      };
+      const rule = (y: number) => {
+        kg.fillStyle = '#d2a94f';
+        kg.fillRect(212, y, 240, 3);
+        kg.fillRect(572, y, 240, 3);
+        kg.save();
+        kg.translate(512, y + 1.5);
+        kg.rotate(Math.PI / 4);
+        kg.fillRect(-9, -9, 18, 18);
+        kg.restore();
+      };
+      fit('VIP LOUNGE', 120, '700', 88, '#e9c46a');
+      rule(188);
+      fit('NEED', 262, '400', 58, '#faf6ec');
+      fit('5,000', 420, '700', 230, '#f2d27a');
+      fit('CHIPS', 566, '700', 92, '#e9c46a');
+      rule(630);
+      fit('TO ENTER', 685, '400', 52, '#faf6ec');
+      const signX = leftX - 0.8;
+      const signZ = ropeZ + 0.05;
+      const board = new THREE.Group();
+      board.position.set(signX, 0, signZ);
+      this.scene.add(board);
+      const dark = this.std('#1a0c0f', 0.6);
+      // a standing sign: two brass legs with feet, a dark backing and a brass frame around the face
+      for (const lx of [-0.42, 0.42]) {
+        this.add(new THREE.CylinderGeometry(0.02, 0.02, 1.5, 8), brass, board, false).position.set(lx, 0.75, -0.03);
+        this.add(new THREE.CylinderGeometry(0.07, 0.08, 0.03, 16), brass, board, false).position.set(lx, 0.015, -0.03);
+      }
+      this.add(new THREE.BoxGeometry(1.08, 0.82, 0.05), dark, board, false).position.set(0, 1.05, 0);
+      const face = this.add(
+        new THREE.PlaneGeometry(1.0, 0.75),
+        this.own(new THREE.MeshBasicMaterial({ map: this.texture(kc) })),
+        board,
+        false,
+      );
+      face.position.set(0, 1.05, 0.0275);
+      const fr = 0.04;
+      this.add(new THREE.BoxGeometry(1.08 + fr, fr, 0.06), brass, board, false).position.set(0, 1.05 + 0.41, 0);
+      this.add(new THREE.BoxGeometry(1.08 + fr, fr, 0.06), brass, board, false).position.set(0, 1.05 - 0.41, 0);
+      this.add(new THREE.BoxGeometry(fr, 0.82, 0.06), brass, board, false).position.set(-0.54, 1.05, 0);
+      this.add(new THREE.BoxGeometry(fr, 0.82, 0.06), brass, board, false).position.set(0.54, 1.05, 0);
+      this.colliders.push({ x: signX, z: signZ, hx: 0.55, hz: 0.12 });
+    }
+
     // the bodyguard stands just beside the rope
     this.buildBodyguard(v3(rightX + 0.75, 0, ropeZ + 0.1));
 
