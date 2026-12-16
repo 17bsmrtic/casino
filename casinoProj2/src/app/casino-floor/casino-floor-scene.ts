@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createDealer, createStaticArm, createTableShell } from '../shared/casino-look';
 import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
 import { PokerTableView } from './poker-table-view';
+import { VipLounge } from './vip-lounge/vip-lounge';
 import { createArmRig } from './poker/poker-arms';
 import { createPokerGame } from './poker/poker-factory';
 import { IPokerGame, MAX_BUY_IN, MIN_BUY_IN, PlayerAction, PokerEvents } from './poker/poker-types';
@@ -57,12 +58,31 @@ const POKER_STAND_BACK = 1.3;
 const UPPER_ARM = 0.34;
 const FORE_ARM = 0.36;
 const START_POS = new THREE.Vector3(0, EYE_HEIGHT, 9.2);
+/** Chips the player needs before the bodyguard lets them up to the VIP lounge. */
+const VIP_CHIPS = 5000;
+/** The VIP staircase in the back-left corner (the lounge floor is level with the top step). */
+const VIP_STAIR = {
+  x: -11.6,
+  w: 2.0,
+  steps: 12,
+  rise: 0.19,
+  run: 0.2,
+  top: 12 * 0.19,
+  topZ: ROOM.backZ + 2.4,
+  bottomZ: ROOM.backZ + 2.4 + 12 * 0.2,
+};
+/** The lounge floor centre: behind the casino's back wall, so its doorway lines up with the top of the stairs. */
+const VIP_LOUNGE_AT = { x: VIP_STAIR.x + 1.6, y: VIP_STAIR.top, z: ROOM.backZ - 11 };
+/** Opening in the back wall (width, and the head height above the upper floor). */
+const VIP_DOOR = { w: 2.4, h: 1.95 };
 
 interface Box {
   x: number;
   z: number;
   hx: number;
   hz: number;
+  /** Only blocks the ground floor ('low') or only the upper level ('up'); both when left out. */
+  only?: 'low' | 'up';
 }
 
 interface Arm {
@@ -165,6 +185,25 @@ export class CasinoFloorScene {
   /** game.sitDown() has been called, so there are chips at the table to cash out. */
   private satDown = false;
 
+  // VIP lounge (second level)
+  private vipLounge?: VipLounge;
+  private chips = 0;
+  private vipUnlocked = false;
+  /** Height of the floor under the player (0 on the casino floor, up to the lounge level on the stairs). */
+  private floorY = 0;
+  private mainScale = 1;
+  private mainApplied = 1;
+  private loungeGlow = 0.12;
+  private casinoHidden = false;
+  private hiddenKids: THREE.Object3D[] = [];
+  private guardGroup?: THREE.Group;
+  private guardX = 0;
+  private guardAsideX = 0;
+  private vipGate?: Box;
+  private vipRopeShut?: THREE.Object3D;
+  private vipRopeOpen?: THREE.Object3D;
+  private paintVipSign?: (unlocked: boolean) => void;
+
   // moving props
   private readonly slotScreens: THREE.MeshStandardMaterial[] = [];
   private roulette?: THREE.Object3D;
@@ -216,6 +255,7 @@ export class CasinoFloorScene {
     this.buildVipStairs();
     this.buildPokerRoom();
     this.buildDealer();
+    this.buildVipLounge();
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
@@ -488,6 +528,88 @@ export class CasinoFloorScene {
     return Math.max(0, Math.floor(chips));
   }
 
+  /** The wallet changed: at VIP_CHIPS or more the bodyguard lets the player up to the VIP lounge. */
+  setChips(chips: number): void {
+    this.chips = chips;
+    const on = chips >= VIP_CHIPS;
+    if (on === this.vipUnlocked) return;
+    this.vipUnlocked = on;
+    this.applyVipAccess();
+  }
+
+  private applyVipAccess(): void {
+    const on = this.vipUnlocked;
+    if (this.vipGate) {
+      const i = this.colliders.indexOf(this.vipGate);
+      if (on && i >= 0) this.colliders.splice(i, 1);
+      if (!on && i < 0) this.colliders.push(this.vipGate);
+    }
+    if (this.vipRopeShut) this.vipRopeShut.visible = !on;
+    if (this.vipRopeOpen) this.vipRopeOpen.visible = on;
+    this.paintVipSign?.(on);
+  }
+
+  /** Dims the casino and brings up the lounge's own lights while the player is upstairs. */
+  private stepVip(dt: number): void {
+    const lounge = this.vipLounge;
+    if (!lounge) return;
+    const f = this.floorY;
+    const up = clamp((f - 1.0) / 1.28, 0, 1);
+    const inside = f > 1 ? clamp((-20.4 - this.pos.z) / 1.4, 0, 1) : 0;
+    const targetMain = THREE.MathUtils.lerp(1 - 0.35 * up, 0.035, inside);
+    const targetGlow = 0.12 + 0.88 * clamp((f - 0.6) / 1.5, 0, 1);
+    const k = 1 - Math.exp(-5 * dt);
+    this.mainScale += (targetMain - this.mainScale) * k;
+    this.loungeGlow += (targetGlow - this.loungeGlow) * k;
+    if (Math.abs(this.mainScale - this.mainApplied) > 0.003) {
+      this.mainApplied = this.mainScale;
+      this.scene.traverse((o) => {
+        const light = o as THREE.Light;
+        if (!light.isLight || light.userData['lounge']) return;
+        if (light.userData['baseI'] === undefined) light.userData['baseI'] = light.intensity / this.mainApplied;
+        light.intensity = (light.userData['baseI'] as number) * this.mainApplied;
+      });
+    }
+    lounge.setGlow(this.loungeGlow);
+    // deep inside the lounge the casino cannot be seen (and is almost black anyway), so it is not drawn at all
+    const deep = f > 1 && this.pos.z < (this.casinoHidden ? -22.5 : -23.5);
+    if (deep !== this.casinoHidden) {
+      this.casinoHidden = deep;
+      if (deep) {
+        for (const ch of this.scene.children) {
+          if (ch === lounge.root || !ch.visible || (ch as THREE.Light).isLight || (ch as THREE.Camera).isCamera) continue;
+          ch.visible = false;
+          this.hiddenKids.push(ch);
+        }
+      } else {
+        for (const ch of this.hiddenKids) ch.visible = true;
+        this.hiddenKids = [];
+      }
+    }
+    // the lounge is only drawn when the player is near the back of the casino or upstairs
+    const near = this.pos.z < -10;
+    lounge.root.visible = near;
+    if (near) lounge.update(dt, this.time);
+    // the bodyguard steps aside for a high roller
+    if (this.guardGroup) {
+      const target = this.vipUnlocked ? this.guardAsideX : this.guardX;
+      this.guardGroup.position.x += (target - this.guardGroup.position.x) * (1 - Math.exp(-2.4 * dt));
+    }
+  }
+
+  private buildVipLounge(): void {
+    const at = VIP_LOUNGE_AT;
+    const lounge = new VipLounge(at.x, at.z, at.y, this.renderer.capabilities.getMaxAnisotropy());
+    lounge.build();
+    lounge.setGlow(this.loungeGlow);
+    this.scene.add(lounge.root);
+    for (const c of lounge.colliders) this.colliders.push({ ...c, only: 'up' });
+    this.vipLounge = lounge;
+    // compile the lounge's shaders and upload its textures now rather than the first time the player walks in
+    lounge.prewarm(this.renderer);
+    this.renderer.compile(this.scene, this.camera);
+  }
+
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
@@ -505,6 +627,7 @@ export class CasinoFloorScene {
     this.game?.dispose();
     this.game = null;
     this.pokerView?.dispose();
+    this.vipLounge?.dispose();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) obj.geometry.dispose();
     });
@@ -615,6 +738,7 @@ export class CasinoFloorScene {
     this.stepDealer(dt);
     this.stepProps();
     this.pokerView?.update(dt);
+    this.stepVip(dt);
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -638,6 +762,11 @@ export class CasinoFloorScene {
       this.bobPhase *= 0.9;
     } else {
       this.movePlayer(dt);
+      // climb the stairs: the eye follows the floor under the feet
+      const ground = this.groundAt(this.pos.x, this.pos.z);
+      this.floorY += (ground - this.floorY) * (1 - Math.exp(-14 * dt));
+      if (Math.abs(ground - this.floorY) < 0.002) this.floorY = ground;
+      this.pos.y = EYE_HEIGHT + this.floorY;
       this.updatePrompt();
     }
     this.camera.position.copy(this.pos);
@@ -668,15 +797,59 @@ export class CasinoFloorScene {
   }
 
   private tryMove(dx: number, dz: number): void {
-    const nx = clamp(this.pos.x + dx, BOUNDS.minX, BOUNDS.maxX);
-    const nz = clamp(this.pos.z + dz, BOUNDS.minZ, BOUNDS.maxZ);
-    for (const b of this.colliders) {
-      const cx = clamp(nx, b.x - b.hx, b.x + b.hx);
-      const cz = clamp(nz, b.z - b.hz, b.z + b.hz);
-      if ((nx - cx) ** 2 + (nz - cz) ** 2 < PLAYER_RADIUS * PLAYER_RADIUS) return;
+    const tx = this.pos.x + dx;
+    const tz = this.pos.z + dz;
+    // the casino floor
+    const onFloor =
+      this.pos.x >= BOUNDS.minX - 0.001 && this.pos.x <= BOUNDS.maxX + 0.001 &&
+      this.pos.z >= BOUNDS.minZ - 0.001 && this.pos.z <= BOUNDS.maxZ + 0.001;
+    if (onFloor) {
+      const nx = clamp(tx, BOUNDS.minX, BOUNDS.maxX);
+      const nz = clamp(tz, BOUNDS.minZ, BOUNDS.maxZ);
+      if (!this.blocked(nx, nz, 'up', dz < 0)) {
+        this.pos.x = nx;
+        this.pos.z = nz;
+        return;
+      }
     }
-    this.pos.x = nx;
-    this.pos.z = nz;
+    // the upper level: the stairs, the balcony, the doorway and the lounge
+    if (this.inUpper(tx, tz) && !this.blocked(tx, tz, 'low', dz < 0)) {
+      this.pos.x = tx;
+      this.pos.z = tz;
+    }
+  }
+
+  /** True when a circle at (x, z) overlaps any collider except those that only exist on the other level. */
+  private blocked(x: number, z: number, skip: 'low' | 'up', northward: boolean): boolean {
+    const r2 = PLAYER_RADIUS * PLAYER_RADIUS;
+    for (const b of this.colliders) {
+      if (b.only === skip) continue;
+      // the gate at the foot of the stairs only stops people walking in, never someone coming down
+      if (b === this.vipGate && !northward) continue;
+      const cx = clamp(x, b.x - b.hx, b.x + b.hx);
+      const cz = clamp(z, b.z - b.hz, b.z + b.hz);
+      if ((x - cx) ** 2 + (z - cz) ** 2 < r2) return true;
+    }
+    return false;
+  }
+
+  /** Where the player may stand above the casino floor: stairs, balcony, the doorway and the lounge. */
+  private inUpper(x: number, z: number): boolean {
+    const s = VIP_STAIR;
+    if (Math.abs(x - s.x) <= s.w / 2 && z <= s.bottomZ && z >= s.topZ - 0.3) return true;
+    if (x >= -16.5 && x <= -7.8 && z >= ROOM.backZ + 0.3 && z <= s.topZ + 0.1) return true; // balcony
+    if (Math.abs(x - s.x) <= VIP_DOOR.w / 2 - 0.15 && z >= ROOM.backZ - 0.6 && z <= ROOM.backZ + 0.4) return true; // doorway
+    const L = VIP_LOUNGE_AT;
+    return x >= L.x - 13.45 && x <= L.x + 13.45 && z >= L.z - 10.45 && z <= ROOM.backZ - 0.35; // lounge
+  }
+
+  /** Height of the floor at (x, z): a ramp on the stairs, the lounge level above, the casino floor elsewhere. */
+  private groundAt(x: number, z: number): number {
+    const s = VIP_STAIR;
+    if (Math.abs(x - s.x) <= s.w / 2 + 0.05 && z <= s.bottomZ + s.run / 2 && z >= s.topZ) {
+      return clamp(((s.bottomZ - z) / s.run + 0.5) * s.rise, 0, s.top);
+    }
+    return z < s.topZ && this.inUpper(x, z) ? s.top : 0;
   }
 
   private updatePrompt(): void {
@@ -696,6 +869,14 @@ export class CasinoFloorScene {
     ) {
       text = 'Press E to sit at the poker table';
       target = 'poker';
+    } else if (
+      Math.abs(this.pos.x - VIP_STAIR.x) < 2.3 &&
+      this.pos.z > VIP_STAIR.bottomZ + 0.1 &&
+      this.pos.z < VIP_STAIR.bottomZ + 2.3
+    ) {
+      text = this.vipUnlocked
+        ? 'Welcome, high roller. The VIP lounge is up the stairs'
+        : `The bodyguard shakes his head: the VIP lounge needs ${VIP_CHIPS.toLocaleString('en-US')} chips (you have ${Math.floor(this.chips).toLocaleString('en-US')})`;
     }
     this.target = target;
     if (text !== this.prompt) {
@@ -955,7 +1136,28 @@ export class CasinoFloorScene {
       m.position.set(x, ROOM.height / 2, z);
       m.rotation.y = rotY;
     };
-    wallAt(width, 0, ROOM.backZ, 0);
+    // the back wall has an opening for the VIP lounge, above the top of the stairs
+    {
+      const backTex = this.texture(wall, 2, 1);
+      backTex.repeat.set(1, 1); // repeat is baked into the UVs below, so the pieces line up
+      const backMat = this.own(new THREE.MeshStandardMaterial({ map: backTex, roughness: 0.9 }));
+      const doorL = VIP_STAIR.x - VIP_DOOR.w / 2;
+      const doorR = VIP_STAIR.x + VIP_DOOR.w / 2;
+      const doorTop = VIP_STAIR.top + VIP_DOOR.h;
+      const piece = (xa: number, xb: number, ya: number, yb: number) => {
+        const geo = this.own(new THREE.PlaneGeometry(xb - xa, yb - ya));
+        const uv = geo.getAttribute('uv');
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, (xa + ROOM.halfW + uv.getX(i) * (xb - xa)) / 2, (ya + uv.getY(i) * (yb - ya)) / ROOM.height);
+        }
+        const m = this.add(geo, backMat, this.scene, false);
+        m.position.set((xa + xb) / 2, (ya + yb) / 2, ROOM.backZ);
+      };
+      piece(-ROOM.halfW, doorL, 0, ROOM.height);
+      piece(doorR, ROOM.halfW, 0, ROOM.height);
+      piece(doorL, doorR, 0, VIP_STAIR.top);
+      piece(doorL, doorR, doorTop, ROOM.height);
+    }
     wallAt(width, 0, ROOM.frontZ, Math.PI);
     wallAt(depth, -ROOM.halfW, midZ, Math.PI / 2);
     wallAt(depth, ROOM.halfW, midZ, -Math.PI / 2);
@@ -1445,54 +1647,46 @@ export class CasinoFloorScene {
     edge(x0 + 0.05, sx - sw / 2 - 0.06);
     edge(sx + sw / 2 + 0.06, x1 - 0.05);
 
-    // doorway on the back wall with velvet curtains and a glow from the lounge
-    const doorW = 1.9;
-    const doorH = 1.6;
-    const doorY = slabTop + doorH / 2 + 0.05;
-    const [glowCanvas, gg] = makeCanvas(64, 128);
-    const grad = gg.createLinearGradient(0, 0, 0, 128);
-    grad.addColorStop(0, '#ffcf8a');
-    grad.addColorStop(1, '#7a2b1f');
-    gg.fillStyle = grad;
-    gg.fillRect(0, 0, 64, 128);
-    const glow = this.add(
-      new THREE.PlaneGeometry(doorW, doorH),
-      this.own(new THREE.MeshBasicMaterial({ map: this.texture(glowCanvas) })),
-      this.scene,
-      false,
-    );
-    glow.position.set(sx, doorY, ROOM.backZ + 0.03);
+    // the doorway into the lounge (the opening itself is cut into the back wall): brass frame, tied-back curtains
+    const doorW = VIP_DOOR.w;
+    const doorH = VIP_DOOR.h;
+    const doorY = slabTop + doorH / 2;
     const frameMat = brass;
-    this.add(new THREE.BoxGeometry(doorW + 0.3, 0.14, 0.1), frameMat, this.scene, false).position.set(sx, doorY + doorH / 2 + 0.07, ROOM.backZ + 0.06);
+    const velvet = this.std('#4a0d4f', 0.92);
+    this.add(new THREE.BoxGeometry(doorW + 0.34, 0.14, 0.12), frameMat, this.scene, false).position.set(sx, slabTop + doorH + 0.02, ROOM.backZ + 0.07);
     for (const side of [-1, 1]) {
-      this.add(new THREE.BoxGeometry(0.14, doorH + 0.14, 0.1), frameMat, this.scene, false).position.set(
+      this.add(new THREE.BoxGeometry(0.14, doorH + 0.1, 0.12), frameMat, this.scene, false).position.set(
         sx + side * (doorW / 2 + 0.07),
-        doorY,
-        ROOM.backZ + 0.06,
+        doorY + 0.03,
+        ROOM.backZ + 0.07,
       );
-      const curtain = this.add(new THREE.BoxGeometry(0.55, doorH + 0.1, 0.14), this.std('#6e0f26', 0.9), this.scene, false);
-      curtain.position.set(sx + side * (doorW / 2 - 0.2), doorY, ROOM.backZ + 0.1);
+      // a velvet drape on each side, gathered with a gold tie-back
+      const drape = this.add(new THREE.BoxGeometry(0.34, doorH + 0.04, 0.16), velvet, this.scene, false);
+      drape.position.set(sx + side * (doorW / 2 + 0.34), doorY + 0.02, ROOM.backZ + 0.1);
+      const tie = this.add(new THREE.TorusGeometry(0.19, 0.022, 8, 20), frameMat, this.scene, false);
+      tie.rotation.y = Math.PI / 2;
+      tie.position.set(sx + side * (doorW / 2 + 0.34), slabTop + 1.0, ROOM.backZ + 0.1);
     }
 
     // sign above the door
-    const [signCanvas, sg] = makeCanvas(768, 192);
+    const [signCanvas, sg] = makeCanvas(1024, 160);
     sg.fillStyle = '#14100d';
-    sg.fillRect(0, 0, 768, 192);
+    sg.fillRect(0, 0, 1024, 160);
     sg.strokeStyle = '#d2a94f';
-    sg.lineWidth = 8;
-    sg.strokeRect(10, 10, 748, 172);
+    sg.lineWidth = 7;
+    sg.strokeRect(8, 8, 1008, 144);
     sg.fillStyle = '#e9c46a';
     sg.textAlign = 'center';
     sg.textBaseline = 'middle';
-    sg.font = '700 96px Georgia, serif';
-    sg.fillText('VIP LOUNGE', 384, 100);
+    sg.font = '700 92px Georgia, serif';
+    sg.fillText('VIP LOUNGE', 512, 86);
     const sign = this.add(
-      new THREE.PlaneGeometry(1.9, 0.475),
+      new THREE.PlaneGeometry(1.5, 0.234),
       this.own(new THREE.MeshBasicMaterial({ map: this.texture(signCanvas) })),
       this.scene,
       false,
     );
-    sign.position.set(sx, slabTop + doorH + 0.5, ROOM.backZ + 0.05);
+    sign.position.set(sx, slabTop + doorH + 0.19, ROOM.backZ + 0.14);
 
     // lights for the balcony
     const up = new THREE.PointLight('#ffcf94', 14, 0, 2);
@@ -1521,7 +1715,17 @@ export class CasinoFloorScene {
       v3(leftX + (rightX - leftX) * 0.75, 0.76, ropeZ),
       v3(rightX, 0.9, ropeZ),
     ]);
-    this.add(new THREE.TubeGeometry(curve, 32, 0.028, 10), ropeMat, this.scene, false);
+    this.vipRopeShut = this.add(new THREE.TubeGeometry(curve, 32, 0.028, 10), ropeMat, this.scene, false);
+    // when the player is let in, the rope is unhooked from one stanchion and lies on the floor
+    const openCurve = new THREE.CatmullRomCurve3([
+      v3(leftX, 0.9, ropeZ),
+      v3(leftX + 0.12, 0.55, ropeZ),
+      v3(leftX + 0.38, 0.12, ropeZ + 0.05),
+      v3(leftX + 0.8, 0.03, ropeZ + 0.15),
+      v3(leftX + 1.3, 0.03, ropeZ + 0.1),
+    ]);
+    this.vipRopeOpen = this.add(new THREE.TubeGeometry(openCurve, 32, 0.028, 10), ropeMat, this.scene, false);
+    this.vipRopeOpen.visible = false;
     for (const x of [leftX, rightX]) {
       this.add(new THREE.SphereGeometry(0.04, 10, 8), brass, this.scene, false).position.set(x, 0.88, ropeZ);
     }
@@ -1529,16 +1733,6 @@ export class CasinoFloorScene {
     // the entry requirement, on a standing sign beside the rope (the bodyguard is on the other side)
     {
       const [kc, kg] = makeCanvas(1024, 768);
-      const grad = kg.createLinearGradient(0, 0, 0, 768);
-      grad.addColorStop(0, '#2a1016');
-      grad.addColorStop(1, '#0d0608');
-      kg.fillStyle = grad;
-      kg.fillRect(0, 0, 1024, 768);
-      kg.strokeStyle = '#d2a94f';
-      kg.lineWidth = 14;
-      kg.strokeRect(24, 24, 976, 720);
-      kg.lineWidth = 3;
-      kg.strokeRect(50, 50, 924, 668);
       kg.textAlign = 'center';
       kg.textBaseline = 'middle';
       // every line is shrunk until it fits inside the inner frame (with a margin)
@@ -1560,13 +1754,50 @@ export class CasinoFloorScene {
         kg.fillRect(-9, -9, 18, 18);
         kg.restore();
       };
-      fit('VIP LOUNGE', 120, '700', 88, '#e9c46a');
-      rule(188);
-      fit('NEED', 262, '400', 58, '#faf6ec');
-      fit('5,000', 420, '700', 230, '#f2d27a');
-      fit('CHIPS', 566, '700', 92, '#e9c46a');
-      rule(630);
-      fit('TO ENTER', 685, '400', 52, '#faf6ec');
+      const paint = (unlocked: boolean) => {
+        const grad = kg.createLinearGradient(0, 0, 0, 768);
+        grad.addColorStop(0, '#2a1016');
+        grad.addColorStop(1, '#0d0608');
+        kg.fillStyle = grad;
+        kg.fillRect(0, 0, 1024, 768);
+        kg.strokeStyle = '#d2a94f';
+        kg.lineWidth = 14;
+        kg.strokeRect(24, 24, 976, 720);
+        kg.lineWidth = 3;
+        kg.strokeRect(50, 50, 924, 668);
+        fit('VIP LOUNGE', 120, '700', 88, '#e9c46a');
+        rule(188);
+        if (!unlocked) {
+          fit('NEED', 262, '400', 58, '#faf6ec');
+          fit('5,000', 420, '700', 230, '#f2d27a');
+          fit('CHIPS', 566, '700', 92, '#e9c46a');
+          rule(630);
+          fit('TO ENTER', 685, '400', 52, '#faf6ec');
+        } else {
+          fit('WELCOME', 262, '400', 58, '#faf6ec');
+          kg.strokeStyle = '#f2d27a';
+          kg.lineWidth = 18;
+          kg.lineCap = 'round';
+          kg.lineJoin = 'round';
+          kg.beginPath();
+          kg.arc(512, 410, 118, 0, Math.PI * 2);
+          kg.stroke();
+          kg.beginPath();
+          kg.moveTo(455, 412);
+          kg.lineTo(500, 458);
+          kg.lineTo(578, 356);
+          kg.stroke();
+          fit('ACCESS GRANTED', 566, '700', 80, '#e9c46a');
+          rule(630);
+          fit('UP THE STAIRS', 685, '400', 52, '#faf6ec');
+        }
+      };
+      paint(false);
+      const signTex = this.texture(kc);
+      this.paintVipSign = (unlocked) => {
+        paint(unlocked);
+        signTex.needsUpdate = true;
+      };
       const signX = leftX - 0.8;
       const signZ = ropeZ + 0.05;
       const board = new THREE.Group();
@@ -1581,7 +1812,7 @@ export class CasinoFloorScene {
       this.add(new THREE.BoxGeometry(1.08, 0.82, 0.05), dark, board, false).position.set(0, 1.05, 0);
       const face = this.add(
         new THREE.PlaneGeometry(1.0, 0.75),
-        this.own(new THREE.MeshBasicMaterial({ map: this.texture(kc) })),
+        this.own(new THREE.MeshBasicMaterial({ map: signTex })),
         board,
         false,
       );
@@ -1596,11 +1827,22 @@ export class CasinoFloorScene {
 
     // the bodyguard stands just beside the rope
     this.buildBodyguard(v3(rightX + 0.75, 0, ropeZ + 0.1));
+    this.guardX = rightX + 0.75;
+    this.guardAsideX = rightX + 2.1;
 
-    // blocked: the whole staircase, the upper floor and the rope
-    this.colliders.push({ x: sx, z: (bottomZ + frontZ) / 2 + 0.2, hx: sw / 2 + 0.2, hz: (bottomZ - frontZ) / 2 + 0.2 });
-    this.colliders.push({ x: sx, z: ropeZ, hx: sw / 2 + 0.3, hz: 0.15 });
-    this.colliders.push({ x: (x0 + x1) / 2, z: (frontZ + ROOM.backZ) / 2, hx: (x1 - x0) / 2, hz: (frontZ - ROOM.backZ) / 2 });
+    // the stairs are walkable now: solid sides, the balustrade along the upper floor, the space under it and,
+    // until the player has VIP_CHIPS, a gate across the foot of the stairs at the rope
+    const sideX = sw / 2 + 0.06;
+    for (const side of [-1, 1]) {
+      this.colliders.push({ x: sx + side * sideX, z: (bottomZ + frontZ) / 2, hx: 0.08, hz: (bottomZ - frontZ) / 2 + 0.05 });
+    }
+    const edgeBox = (xa: number, xb: number) =>
+      this.colliders.push({ x: (xa + xb) / 2, z: frontZ + 0.04, hx: (xb - xa) / 2, hz: 0.1 });
+    edgeBox(x0 + 0.05, sx - sw / 2 - 0.06);
+    edgeBox(sx + sw / 2 + 0.06, x1 - 0.05);
+    this.vipGate = { x: sx, z: ropeZ - 0.2, hx: sw / 2 + 0.3, hz: 0.4 };
+    this.colliders.push(this.vipGate);
+    this.colliders.push({ x: (x0 + x1) / 2, z: (frontZ + ROOM.backZ) / 2, hx: (x1 - x0) / 2, hz: (frontZ - ROOM.backZ) / 2, only: 'low' });
   }
 
   private buildBodyguard(at: THREE.Vector3): void {
@@ -1616,6 +1858,7 @@ export class CasinoFloorScene {
     g.rotation.y = 0.45; // faces out into the room, toward the player
     g.scale.set(1.14, 1.08, 1.14);
     this.scene.add(g);
+    this.guardGroup = g;
 
     const part = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x: number, y: number, z: number) => {
       const m = this.add(this.own(geo), mat, parent);
@@ -2021,6 +2264,10 @@ export class CasinoFloorScene {
     } catch (error) {
       console.error('The poker arms for ' + seat + ' could not be rigged', error);
     }
+    // the fish no longer holds the cards baked into his model: his hole cards are the ones the table view deals
+    model.traverse((o) => {
+      if (/^Q_Card/.test(o.name)) o.visible = false;
+    });
     this.pokerView?.attachArm(seat, rig);
   }
 

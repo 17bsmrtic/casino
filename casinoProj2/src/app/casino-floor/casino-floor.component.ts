@@ -8,6 +8,7 @@ import {
   OnDestroy,
   ViewChild,
   computed,
+  effect,
   inject,
   signal,
 } from '@angular/core';
@@ -177,6 +178,14 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   });
 
   private scene?: CasinoFloorScene;
+
+  constructor() {
+    // the VIP lounge opens for players with enough chips
+    effect(() => {
+      const chips = this.wallet.bankroll();
+      this.scene?.setChips(chips);
+    });
+  }
   private resizeObserver?: ResizeObserver;
   private logId = 0;
   /** Hands shown at the end of the last hand (empty when nobody had to show). */
@@ -209,6 +218,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
             busted: () => this.zone.run(() => this.onBusted()),
           },
         });
+        this.scene.setChips(this.wallet.bankroll());
         this.resizeObserver = new ResizeObserver(() =>
           this.scene?.resize(stage.clientWidth, stage.clientHeight),
         );
