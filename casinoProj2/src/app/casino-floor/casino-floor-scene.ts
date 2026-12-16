@@ -586,8 +586,8 @@ export class CasinoFloorScene {
         this.hiddenKids = [];
       }
     }
-    // the lounge is only drawn when the player is near the back of the casino or upstairs
-    const near = this.pos.z < -10;
+    // the lounge is only drawn once the player is part-way up the stairs, i.e. close to its door
+    const near = f > 0.9;
     lounge.root.visible = near;
     if (near) lounge.update(dt, this.time);
     // the bodyguard steps aside for a high roller
