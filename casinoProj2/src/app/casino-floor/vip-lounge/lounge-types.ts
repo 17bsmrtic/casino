@@ -59,3 +59,11 @@ export interface LoungeKit {
 export interface LoungeBuilder {
   (kit: LoungeKit): void;
 }
+
+/**
+ * The private poker salon behind the lounge's back wall (lounge-local coordinates, same origin and axes as above).
+ * Its floor is level with the lounge floor (y = 0). It is entered through an opening in the lounge's back wall
+ * (z = -D/2 = -11) at x = SALON.cx. Its own walls: front (shared with the lounge back wall, z = -11), back (z = -25),
+ * west (x = -15) and east (x = 1).
+ */
+export const SALON = { cx: -7, minX: -15, maxX: 1, frontZ: -11, backZ: -25, h: 5.4, doorW: 2.6, doorH: 3.4 } as const;

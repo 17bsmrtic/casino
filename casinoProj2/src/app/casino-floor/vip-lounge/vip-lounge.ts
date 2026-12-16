@@ -3,6 +3,8 @@ import { LOUNGE, LoungeBuilder, LoungeKit } from './lounge-types';
 import { buildLoungeShell } from './lounge-shell';
 import { buildLoungeBar } from './lounge-bar';
 import { buildLoungeDecor } from './lounge-decor';
+import { buildSalonShell } from './salon-shell';
+import { buildSalonFurnish } from './salon-furnish';
 
 /** A walking obstacle in world coordinates (same shape as the casino floor's boxes). */
 export interface LoungeBox {
@@ -84,6 +86,8 @@ export class VipLounge {
       ['shell', buildLoungeShell],
       ['bar', buildLoungeBar],
       ['decor', buildLoungeDecor],
+      ['salon', buildSalonShell],
+      ['salon furniture', buildSalonFurnish],
     ];
     for (const [name, fn] of builders) {
       try {
@@ -107,6 +111,12 @@ export class VipLounge {
     this.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh) mesh.castShadow = false;
+      // instanced meshes are culled by the bounds of all their instances, so the far side of the lounge is not drawn
+      const inst = o as THREE.InstancedMesh;
+      if (inst.isInstancedMesh) {
+        inst.computeBoundingSphere();
+        inst.frustumCulled = true;
+      }
     });
   }
 

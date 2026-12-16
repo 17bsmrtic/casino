@@ -196,6 +196,7 @@ export class CasinoFloorScene {
   private loungeGlow = 0.12;
   private casinoHidden = false;
   private hiddenKids: THREE.Object3D[] = [];
+  private hiddenLights: THREE.Light[] = [];
   private guardGroup?: THREE.Group;
   private guardX = 0;
   private guardAsideX = 0;
@@ -572,20 +573,7 @@ export class CasinoFloorScene {
     }
     lounge.setGlow(this.loungeGlow);
     // deep inside the lounge the casino cannot be seen (and is almost black anyway), so it is not drawn at all
-    const deep = f > 1 && this.pos.z < (this.casinoHidden ? -22.5 : -23.5);
-    if (deep !== this.casinoHidden) {
-      this.casinoHidden = deep;
-      if (deep) {
-        for (const ch of this.scene.children) {
-          if (ch === lounge.root || !ch.visible || (ch as THREE.Light).isLight || (ch as THREE.Camera).isCamera) continue;
-          ch.visible = false;
-          this.hiddenKids.push(ch);
-        }
-      } else {
-        for (const ch of this.hiddenKids) ch.visible = true;
-        this.hiddenKids = [];
-      }
-    }
+    this.setCasinoDeep(f > 1 && this.pos.z < (this.casinoHidden ? -22.5 : -23.5));
     // the lounge is only drawn once the player is part-way up the stairs, i.e. close to its door
     const near = f > 0.9;
     lounge.root.visible = near;
@@ -594,6 +582,35 @@ export class CasinoFloorScene {
     if (this.guardGroup) {
       const target = this.vipUnlocked ? this.guardAsideX : this.guardX;
       this.guardGroup.position.x += (target - this.guardGroup.position.x) * (1 - Math.exp(-2.4 * dt));
+    }
+  }
+
+  /**
+   * Deep inside the lounge the casino (its objects and its lights) is switched off, so the lounge is drawn with only
+   * its own lights. Both light configurations are compiled up front, so switching never stalls.
+   */
+  private setCasinoDeep(deep: boolean): void {
+    const lounge = this.vipLounge;
+    if (!lounge || deep === this.casinoHidden) return;
+    this.casinoHidden = deep;
+    if (deep) {
+      for (const ch of this.scene.children) {
+        if (ch === lounge.root || !ch.visible || (ch as THREE.Light).isLight || (ch as THREE.Camera).isCamera) continue;
+        ch.visible = false;
+        this.hiddenKids.push(ch);
+      }
+      this.scene.traverse((o) => {
+        const light = o as THREE.Light;
+        if (light.isLight && !light.userData['lounge'] && light.visible) {
+          light.visible = false;
+          this.hiddenLights.push(light);
+        }
+      });
+    } else {
+      for (const ch of this.hiddenKids) ch.visible = true;
+      for (const light of this.hiddenLights) light.visible = true;
+      this.hiddenKids = [];
+      this.hiddenLights = [];
     }
   }
 
@@ -608,6 +625,9 @@ export class CasinoFloorScene {
     // compile the lounge's shaders and upload its textures now rather than the first time the player walks in
     lounge.prewarm(this.renderer);
     this.renderer.compile(this.scene, this.camera);
+    this.setCasinoDeep(true);
+    this.renderer.compile(this.scene, this.camera);
+    this.setCasinoDeep(false);
   }
 
   dispose(): void {
@@ -840,7 +860,10 @@ export class CasinoFloorScene {
     if (x >= -16.5 && x <= -7.8 && z >= ROOM.backZ + 0.3 && z <= s.topZ + 0.1) return true; // balcony
     if (Math.abs(x - s.x) <= VIP_DOOR.w / 2 - 0.15 && z >= ROOM.backZ - 0.6 && z <= ROOM.backZ + 0.4) return true; // doorway
     const L = VIP_LOUNGE_AT;
-    return x >= L.x - 13.45 && x <= L.x + 13.45 && z >= L.z - 10.45 && z <= ROOM.backZ - 0.35; // lounge
+    if (x >= L.x - 13.45 && x <= L.x + 13.45 && z >= L.z - 10.45 && z <= ROOM.backZ - 0.35) return true; // lounge
+    // the poker salon behind the lounge's back wall, entered through a portal at lounge-local x = -7
+    if (Math.abs(x - (L.x - 7)) <= 1.15 && z <= L.z - 10.3 && z >= L.z - 11.7) return true;
+    return x >= L.x - 14.5 && x <= L.x + 0.5 && z >= L.z - 24.5 && z <= L.z - 11.3;
   }
 
   /** Height of the floor at (x, z): a ramp on the stairs, the lounge level above, the casino floor elsewhere. */

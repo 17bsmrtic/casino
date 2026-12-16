@@ -3,7 +3,7 @@
  * columns, the (only) general lights, light pools, dust motes. Everything procedural.
  */
 import * as THREE from 'three';
-import { LOUNGE, LoungeBuilder, LoungeKit } from './lounge-types';
+import { LOUNGE, LoungeBuilder, LoungeKit, SALON } from './lounge-types';
 
 export const buildLoungeShell: LoungeBuilder = (kit: LoungeKit) => {
   const { W, D, H, doorX, doorW, doorH } = LOUNGE;
@@ -444,7 +444,7 @@ export const buildLoungeShell: LoungeBuilder = (kit: LoungeKit) => {
   curtainMat.emissiveIntensity = 0.55;
   curtainMat.side = THREE.DoubleSide;
 
-  interface WallOpts { door?: number; windows?: number[]; }
+  interface WallOpts { door?: number; windows?: number[]; doorWidth?: number; doorHeight?: number; }
   const buildWall = (name: string, L: number, theta: number, px: number, pz: number, glowMat: THREE.MeshBasicMaterial, ledMat: THREE.MeshBasicMaterial, o: WallOpts): { g: THREE.Group; wm: THREE.Matrix4 } => {
     const g = new THREE.Group();
     g.name = name;
@@ -461,8 +461,9 @@ export const buildLoungeShell: LoungeBuilder = (kit: LoungeKit) => {
     sh.moveTo(-hl, 0);
     const openings: Array<[number, number]> = [];
     if (o.door !== undefined) {
-      const a = o.door - doorW / 2, b = o.door + doorW / 2;
-      sh.lineTo(a, 0); sh.lineTo(a, doorH); sh.lineTo(b, doorH); sh.lineTo(b, 0);
+      const dw = o.doorWidth ?? doorW, dh = o.doorHeight ?? doorH;
+      const a = o.door - dw / 2, b = o.door + dw / 2;
+      sh.lineTo(a, 0); sh.lineTo(a, dh); sh.lineTo(b, dh); sh.lineTo(b, 0);
       openings.push([a - 0.2, b + 0.2]);
     }
     sh.lineTo(hl, 0); sh.lineTo(hl, H); sh.lineTo(-hl, H); sh.lineTo(-hl, 0);
@@ -540,7 +541,7 @@ export const buildLoungeShell: LoungeBuilder = (kit: LoungeKit) => {
   };
 
   const frontW = buildWall('front', W, PI, 0, D / 2, glowAmber, ledAmber, { door: -doorX });
-  const backW = buildWall('back', W, 0, 0, -D / 2, glowAmber, ledAmber, {});
+  const backW = buildWall('back', W, 0, 0, -D / 2, glowAmber, ledAmber, { door: SALON.cx, doorWidth: SALON.doorW, doorHeight: SALON.doorH });
   const westW = buildWall('west', D, PI / 2, -W / 2, 0, glowViolet, ledViolet, {});
   const winC = [-7.5, -4.5, -1.5, 1.5, 4.5, 7.5];
   const eastW = buildWall('east', D, -PI / 2, W / 2, 0, glowViolet, ledViolet, { windows: winC });
