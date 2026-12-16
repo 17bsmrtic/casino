@@ -15,6 +15,8 @@ import {
   rankOf,
   suitOf,
 } from './poker/poker-types';
+import { CHIP_H, ChipCarry, ChipPile, ChipSet } from './poker/poker-chips';
+import type { ArmRig } from './poker/poker-arms';
 
 /**
  * Renders a live Texas Hold'em hand on the poker table group of the casino floor:
@@ -41,17 +43,79 @@ const SCALE_HOLE = 1.25;
 const BOARD_SPACING = 0.15;
 const BOARD_Z = 0.05;
 
-const DENOMS = [100, 25, 5, 1] as const;
-const DENOM_COLORS = ['#2b2b33', '#2f7d4a', '#a50f2c', '#e8e4d6'] as const;
-const MAX_PER_COLUMN = 14;
-const CHIP_R = 0.026;
-const CHIP_H = 0.008;
-const CHIP_STEP = 0.0085;
-
 const IDLE_STACK: Readonly<Record<SeatId, number>> = { pug: 120, whale: 185, fox: 90, fish: 60, player: 0 };
 const BUBBLE_Y: Readonly<Record<SeatId, number>> = { pug: 1.7, whale: 2.15, fox: 2.2, fish: 1.75, player: 1.6 };
 
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/** Where each seat's chips live, in the character's own frame: lx sideways (the working hand is at -x), d forward from the chair. */
+interface Spot {
+  lx: number;
+  d: number;
+}
+interface SeatSpots {
+  stack: Spot;
+  bet: Spot;
+}
+const SPOTS: Readonly<Record<SeatId, SeatSpots>> = {
+  // chosen so each character can reach them (the fish is small, the whale's cash sits to his left)
+  // (far enough out that the whole forearm, not just the hand, is already past the rail when it reaches them)
+  pug: { stack: { lx: -0.22, d: 0.76 }, bet: { lx: -0.16, d: 0.9 } },
+  whale: { stack: { lx: -0.34, d: 0.8 }, bet: { lx: -0.26, d: 0.96 } },
+  fox: { stack: { lx: -0.2, d: 0.88 }, bet: { lx: -0.16, d: 1.04 } },
+  fish: { stack: { lx: -0.1, d: 0.74 }, bet: { lx: -0.08, d: 0.84 } },
+  // the player's own chips sit just beyond the rail where the camera can see them
+  player: { stack: { lx: -0.34, d: 0.92 }, bet: { lx: -0.06, d: 1.14 } },
+};
+/** The table is solid: its rail (top at RAIL_Y) begins EDGE metres in front of a character and ends RAIL_IN metres
+ *  in front of him, then the felt is at the table top. Hands travel at least HOVER above the rail until the forearm
+ *  behind them (`wrist` metres behind the palm) is past it too. */
+const EDGE = 0.44;
+const RAIL_IN = 0.65;
+const RAIL_Y = 0.99;
+const HOVER = 0.045;
+const WRIST_BACK: Readonly<Record<SeatId, number>> = { pug: 0.06, whale: 0.2, fox: 0.06, fish: 0.26, player: 0 };
+/** Seats whose authored resting arm lies inside the rail: resting hand (character-local x, world y, d) set by IK. */
+const IK_REST: Partial<Record<SeatId, [number, number, number]>> = { pug: [-0.2, 1.0, 0.5], fox: [-0.2, 1.0, 0.5] };
+/** Seconds of each part of a bet: reach, grab, push forward, let go, return. */
+const REACH = { reach: 0.42, grab: 0.2, push: 0.45, rel: 0.12, back: 0.45 };
+const NO_ARM = { reach: 0.04, grab: 0.1, push: 0.45, rel: 0.05, back: 0 };
+
+interface Frame {
+  ox: number;
+  oz: number;
+  yaw: number;
+  c: number;
+  s: number;
+}
+
+interface Gesture {
+  seat: SeatId;
+  kind: 'chips' | 'check' | 'fold';
+  t: number;
+  amount: number;
+  grabbed: boolean;
+  released: boolean;
+  mucked: boolean;
+  /** The bet this seat will have once the chips are down (kind 'chips'). */
+  betAfter: number;
+}
+
+interface Flight {
+  carry: ChipCarry;
+  amount: number;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  t: number;
+  delay: number;
+  dur: number;
+  started: boolean;
+  /** 'sweep' = bet pile into the pot; 'pay' = pot to a winner's stack. */
+  kind: 'sweep' | 'pay';
+  counted: boolean;
+  seat: SeatId;
+}
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -247,45 +311,6 @@ class CardSlot {
   }
 }
 
-/** Up to four columns of chips (one per denomination) built once and shown / hidden as the amount changes. */
-class ChipPile {
-  readonly group = new THREE.Group();
-  private readonly cols: THREE.Mesh[][] = [];
-  private shown = -1;
-
-  constructor(geo: THREE.BufferGeometry, mats: THREE.Material[]) {
-    for (let d = 0; d < DENOMS.length; d++) {
-      const col: THREE.Mesh[] = [];
-      const x = (d - 1.5) * 0.056;
-      const z = (d % 2) * 0.022;
-      for (let k = 0; k < MAX_PER_COLUMN; k++) {
-        const chip = new THREE.Mesh(geo, mats[d]);
-        chip.position.set(x, CHIP_H / 2 + k * CHIP_STEP, z);
-        chip.visible = false;
-        this.group.add(chip);
-        col.push(chip);
-      }
-      this.cols.push(col);
-    }
-    this.group.visible = false;
-  }
-
-  set(amount: number): void {
-    const v = Math.max(0, Math.floor(amount));
-    if (v === this.shown) return;
-    this.shown = v;
-    let rest = v;
-    for (let d = 0; d < DENOMS.length; d++) {
-      const n = Math.floor(rest / DENOMS[d]);
-      rest -= n * DENOMS[d];
-      const show = Math.min(n, MAX_PER_COLUMN);
-      const col = this.cols[d];
-      for (let k = 0; k < MAX_PER_COLUMN; k++) col[k].visible = k < show;
-    }
-    this.group.visible = v > 0;
-  }
-}
-
 /** A speech bubble sprite whose canvas is repainted whenever new text is shown. */
 class Bubble {
   readonly sprite: THREE.Sprite;
@@ -411,9 +436,33 @@ export class PokerTableView {
   private readonly board: CardSlot[] = [];
   private readonly hole = {} as Record<SeatId, [CardSlot, CardSlot]>;
   private readonly allSlots: CardSlot[] = [];
+  private readonly chipSet: ChipSet;
   private readonly stackPile = {} as Record<SeatId, ChipPile>;
   private readonly betPile = {} as Record<SeatId, ChipPile>;
   private readonly potPile: ChipPile;
+  private readonly carry = {} as Record<SeatId, ChipCarry>;
+  private readonly frame = {} as Record<SeatId, Frame>;
+  private readonly arms: Partial<Record<SeatId, ArmRig>> = {};
+  private readonly shoulder0: Partial<Record<SeatId, THREE.Vector3>> = {};
+  private readonly spotSide: Record<SeatId, number> = { pug: 1, whale: 1, fox: 1, fish: 1, player: 1 };
+  private readonly gestures = new Map<SeatId, Gesture>();
+  private readonly flights: Flight[] = [];
+  private readonly flightCarries: ChipCarry[] = [];
+
+  // what the snapshot says ...
+  private readonly tStack: Record<SeatId, number> = { pug: 0, whale: 0, fox: 0, fish: 0, player: 0 };
+  private readonly tBet: Record<SeatId, number> = { pug: 0, whale: 0, fox: 0, fish: 0, player: 0 };
+  private tPot = 0;
+  // ... and what is drawn while a hand is still moving chips about
+  private readonly hStack: Record<SeatId, number | null> = { pug: null, whale: null, fox: null, fish: null, player: null };
+  private readonly hBet: Record<SeatId, number | null> = { pug: null, whale: null, fox: null, fish: null, player: null };
+  private readonly stackPending: Record<SeatId, number> = { pug: 0, whale: 0, fox: 0, fish: 0, player: 0 };
+  private potAdjust = 0;
+  private settle: { winners: Array<{ seat: SeatId; won: number }>; uncontested: boolean } | null = null;
+  private readonly tmpA = new THREE.Vector3();
+  private readonly tmpB = new THREE.Vector3();
+  private readonly tmpC = new THREE.Vector3();
+  private readonly tmpD = new THREE.Vector3();
   private readonly button: THREE.Mesh;
   private readonly glow: THREE.Mesh;
   private readonly glowMat: THREE.MeshBasicMaterial;
@@ -452,6 +501,13 @@ export class PokerTableView {
       const th = -Math.PI / 2 + ((i + 1) * Math.PI * 2) / 10;
       const sx = Math.cos(th);
       const sz = Math.sin(th);
+      this.frame[seat] = {
+        ox: sx * (A + 0.62) + sx * 0.05,
+        oz: sz * (B + 0.55) + sz * 0.05,
+        yaw: Math.atan2(-sx, -sz),
+        c: Math.cos(Math.atan2(-sx, -sz)),
+        s: Math.sin(Math.atan2(-sx, -sz)),
+      };
       this.layout[seat] = {
         chairX: sx * (A + 0.62),
         chairZ: sz * (B + 0.55),
@@ -466,6 +522,12 @@ export class PokerTableView {
         glowX: sx * A * 0.58,
         glowZ: sz * B * 0.58,
       };
+    }
+    // the player's own cards lie further in, so the chips in front of them are in the camera's view
+    {
+      const f = this.frame.player;
+      this.layout.player.cardX = f.ox + 1.42 * f.s;
+      this.layout.player.cardZ = f.oz + 1.42 * f.c;
     }
 
     // ---- shared card assets -------------------------------------------------
@@ -500,22 +562,22 @@ export class PokerTableView {
     this.root.add(deck);
 
     // ---- chips ---------------------------------------------------------------
-    const chipGeo = this.own(new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 20));
-    const chipMats: THREE.Material[] = DENOM_COLORS.map((c) =>
-      this.own(new THREE.MeshStandardMaterial({ color: c, roughness: 0.4 })),
-    );
-    const newPile = (x: number, z: number): ChipPile => {
-      const pile = new ChipPile(chipGeo, chipMats);
-      pile.group.position.set(x, TOP + 0.005, z);
-      this.root.add(pile.group);
-      return pile;
-    };
-    for (const seat of SEAT_ORDER) {
-      const l = this.layout[seat];
-      this.stackPile[seat] = newPile(l.stackX, l.stackZ);
-      this.betPile[seat] = newPile(l.betX, l.betZ);
+    this.chipSet = this.own(new ChipSet(maxAnisotropy));
+    SEAT_ORDER.forEach((seat, i) => {
+      this.stackPile[seat] = new ChipPile(this.chipSet, 'stack', 11 + i);
+      this.betPile[seat] = new ChipPile(this.chipSet, 'bet', 31 + i);
+      this.carry[seat] = new ChipCarry(this.chipSet);
+      this.root.add(this.stackPile[seat].group, this.betPile[seat].group, this.carry[seat].group);
+      this.placePiles(seat);
+    });
+    this.potPile = new ChipPile(this.chipSet, 'pot', 7);
+    this.potPile.group.position.set(this.potX, TOP, this.potZ);
+    this.root.add(this.potPile.group);
+    for (let i = 0; i < 14; i++) {
+      const c = new ChipCarry(this.chipSet);
+      this.root.add(c.group);
+      this.flightCarries.push(c);
     }
-    this.potPile = newPile(this.potX, this.potZ);
 
     // ---- dealer button -------------------------------------------------------
     const [dc, dg] = makeCanvas(64, 64);
@@ -637,6 +699,8 @@ export class PokerTableView {
 
     for (const seat of SEAT_ORDER) this.bubbles[seat].update(dt);
     this.dealerBubble.update(dt);
+    if (this.gestures.size > 0) this.stepGestures(dt);
+    if (this.flights.length > 0) this.stepFlights(dt);
   }
 
   /** Brings the 3D table in line with the game state. Safe to call after every snapshot. */
@@ -649,25 +713,47 @@ export class PokerTableView {
       this.idle = false;
       this.clearCards();
       this.handNumber = -1;
+      this.resetChipMotion();
     }
-    if (s.handNumber !== this.handNumber) {
+    const newHand = s.handNumber !== this.handNumber;
+    if (newHand) {
       this.handNumber = s.handNumber;
       this.clearCards();
+      this.resetChipMotion();
     }
 
     this.syncBoard(s.board, 0);
 
+    let bets = 0;
+    for (const st of s.seats) bets += st.bet;
+    const newPot = Math.max(0, s.pot - bets);
+    const settling = newHand ? null : this.settle;
+    this.settle = null;
+    if (!newHand) {
+      // bets that vanish from the table: swept into the pot at a new street, or into the pot and on to the winner
+      const sweeps: Array<[SeatId, number]> = [];
+      for (const st of s.seats) {
+        const before = this.effectiveBet(st.seat);
+        if (before > 0 && st.bet === 0) sweeps.push([st.seat, before]);
+      }
+      const prevPot = this.dispPot();
+      if (sweeps.length > 0 || settling) this.finishChips();
+      this.assignTargets(s, newPot);
+      if (settling) this.potAdjust = prevPot - newPot;
+      sweeps.forEach(([seat, amount], i) => this.startSweep(seat, amount, !settling, 0.05 + i * 0.08));
+      if (settling) this.planPayouts(settling);
+    } else {
+      this.assignTargets(s, newPot);
+    }
+    this.refreshPiles();
+
     const n = SEAT_ORDER.length;
     const bi = Math.max(0, SEAT_ORDER.indexOf(s.button));
-    let bets = 0;
     let order = 0;
     for (let j = 1; j <= n; j++) {
       const seat = SEAT_ORDER[(bi + j) % n];
       const st = this.findSeat(s, seat);
       if (!st) continue;
-      bets += st.bet;
-      this.stackPile[seat].set(st.stack);
-      this.betPile[seat].set(st.bet);
       order += this.syncHole(seat, st, order);
 
       const thinking = st.thinking && !st.folded;
@@ -678,7 +764,6 @@ export class PokerTableView {
       }
       dots.visible = thinking;
     }
-    this.potPile.set(Math.max(0, s.pot - bets));
 
     const bl = this.layout[s.button];
     this.btnX = bl.buttonX;
@@ -701,9 +786,13 @@ export class PokerTableView {
   }
 
   /** A seat acted: show the caption over that character. */
-  onAction(seat: SeatId, _record: ActionRecord, text: string): void {
+  onAction(seat: SeatId, record: ActionRecord, text: string): void {
     this.think[seat].visible = false;
     this.bubbles[seat].show(text, 2.5);
+    if (this.idle) return;
+    if (record.amount > 0) this.startChips(seat, Math.floor(record.amount));
+    else if (record.kind === 'check' && this.arms[seat]) this.startGesture(seat, 'check');
+    else if (record.kind === 'fold' && this.arms[seat]) this.startGesture(seat, 'fold');
   }
 
   onDealer(text: string): void {
@@ -712,6 +801,7 @@ export class PokerTableView {
 
   onHandComplete(winners: Array<{ seat: SeatId; won: number }>, showdown: ShowdownResult[]): void {
     if (this.idle) return;
+    this.settle = { winners: winners.filter((w) => w.won > 0).map((w) => ({ seat: w.seat, won: Math.floor(w.won) })), uncontested: showdown.length === 0 };
     for (const sd of showdown) this.revealSeat(sd.seat, sd.hole);
     this.glow.visible = false;
     for (const w of winners) {
@@ -730,6 +820,7 @@ export class PokerTableView {
 
   dispose(): void {
     this.table.remove(this.root);
+    for (const rig of Object.values(this.arms)) rig?.dispose();
     for (const d of this.toDispose) d.dispose();
     for (const m of this.faceMats) {
       if (m) {
@@ -866,7 +957,7 @@ export class PokerTableView {
     const l = this.layout[seat];
     const present = !st.folded && (st.inHand || st.hole !== null);
     if (!present) {
-      if (st.folded && slots[0].shown && !slots[0].hideWhenDone) this.muck(seat);
+      if (st.folded && slots[0].shown && !slots[0].hideWhenDone && this.gestures.get(seat)?.kind !== 'fold') this.muck(seat);
       return 0;
     }
     const faceUp = st.hole !== null;
@@ -931,14 +1022,386 @@ export class PokerTableView {
     }
   }
 
+
+  /* ---------------------------------------------------------------------- */
+  /*  Characters' arms and the chips they push                              */
+  /* ---------------------------------------------------------------------- */
+
+  /** Hands a character's arm rig to the view (called once the model has loaded). */
+  attachArm(seat: SeatId, rig: ArmRig | null): void {
+    this.arms[seat]?.dispose();
+    delete this.arms[seat];
+    if (!rig) return;
+    this.arms[seat] = rig;
+    rig.setPose(this.tmpA.set(0, 0, 0), 0, 0);
+    this.shoulder0[seat] = rig.getShoulder(new THREE.Vector3());
+    // the working hand decides which side of him the chips go on
+    rig.getRestHand(this.tmpA);
+    const f = this.frame[seat];
+    const lateral = (this.tmpA.x - f.ox) * f.c - (this.tmpA.z - f.oz) * f.s;
+    this.spotSide[seat] = lateral > 0 ? -1 : 1;
+    this.placePiles(seat);
+    this.poseRest(seat);
+  }
+
+  /** Where the resting hand is (table space): the authored pose, or the IK rest on top of the rail. */
+  private restPoint(seat: SeatId, out: THREE.Vector3): THREE.Vector3 {
+    const rig = this.arms[seat];
+    const ik = IK_REST[seat];
+    if (ik) {
+      const f = this.frame[seat];
+      const side = this.spotSide[seat];
+      const lx = ik[0] * side;
+      return out.set(f.ox + lx * f.c + ik[2] * f.s, ik[1], f.oz - lx * f.s + ik[2] * f.c);
+    }
+    return rig ? rig.getRestHand(out) : out.set(0, 0, 0);
+  }
+
+  /** Puts a character's arm in its resting pose. */
+  private poseRest(seat: SeatId): void {
+    const rig = this.arms[seat];
+    if (!rig) return;
+    if (IK_REST[seat]) rig.setPose(this.restPoint(seat, this.tmpA), 1, 0);
+    else rig.setPose(this.tmpA.set(0, 0, 0), 0, 0);
+  }
+
+  private placePiles(seat: SeatId): void {
+    const f = this.frame[seat];
+    const sp = SPOTS[seat];
+    const side = this.spotSide[seat];
+    const rot = f.yaw + Math.PI; // the pile's front faces its owner
+    const put = (pile: ChipPile, spot: Spot) => {
+      const lx = spot.lx * side;
+      pile.group.position.set(f.ox + lx * f.c + spot.d * f.s, this.TOP, f.oz - lx * f.s + spot.d * f.c);
+      pile.group.rotation.y = rot;
+    };
+    put(this.stackPile[seat], sp.stack);
+    put(this.betPile[seat], sp.bet);
+  }
+
+  private dispStack(seat: SeatId): number {
+    return Math.max(0, this.hStack[seat] ?? this.tStack[seat] - this.stackPending[seat]);
+  }
+  private dispBet(seat: SeatId): number {
+    return Math.max(0, this.hBet[seat] ?? this.tBet[seat]);
+  }
+  private dispPot(): number {
+    return Math.max(0, this.tPot + this.potAdjust);
+  }
+
+  private refreshPiles(): void {
+    for (const seat of SEAT_ORDER) {
+      this.stackPile[seat].set(this.dispStack(seat));
+      this.betPile[seat].set(this.dispBet(seat));
+    }
+    this.potPile.set(this.dispPot());
+  }
+
+  private assignTargets(s: PokerSnapshot, pot: number): void {
+    for (const st of s.seats) {
+      this.tStack[st.seat] = st.stack;
+      this.tBet[st.seat] = st.bet;
+    }
+    this.tPot = pot;
+  }
+
+  /** The bet this seat has (or is about to have) in front of it. */
+  private effectiveBet(seat: SeatId): number {
+    const g = this.gestures.get(seat);
+    if (g && g.kind === 'chips' && !g.released) return g.betAfter;
+    return this.hBet[seat] ?? this.tBet[seat];
+  }
+
+  private pileTop(pile: ChipPile, out: THREE.Vector3): THREE.Vector3 {
+    pile.getTopPosition(out);
+    out.applyAxisAngle(THREE.Object3D.DEFAULT_UP, pile.group.rotation.y);
+    return out.add(pile.group.position);
+  }
+
+  private startChips(seat: SeatId, amount: number): void {
+    this.finishChips(seat);
+    this.hStack[seat] = this.tStack[seat];
+    this.hBet[seat] = this.tBet[seat];
+    this.gestures.set(seat, {
+      seat,
+      kind: 'chips',
+      t: 0,
+      amount,
+      grabbed: false,
+      released: false,
+      mucked: false,
+      betAfter: this.tBet[seat] + amount,
+    });
+  }
+
+  private startGesture(seat: SeatId, kind: 'check' | 'fold'): void {
+    const old = this.gestures.get(seat);
+    if (old) return;
+    this.gestures.set(seat, { seat, kind, t: 0, amount: 0, grabbed: false, released: false, mucked: false, betAfter: 0 });
+  }
+
+  /** Puts the chips of a bet that is still being moved down right now (the hand carries on back to rest). */
+  private finishChips(only?: SeatId): void {
+    for (const g of this.gestures.values()) {
+      if (g.kind !== 'chips' || (only && g.seat !== only)) continue;
+      if (!g.grabbed) {
+        g.grabbed = true;
+        this.hStack[g.seat] = null;
+      }
+      if (!g.released) {
+        g.released = true;
+        this.hBet[g.seat] = null;
+        this.carry[g.seat].set(0);
+      }
+    }
+    this.refreshPiles();
+  }
+
+  private startSweep(seat: SeatId, amount: number, counted: boolean, delay: number): void {
+    this.hBet[seat] = amount;
+    if (counted) this.potAdjust -= amount;
+    const from = this.tmpA.copy(this.betPile[seat].group.position);
+    this.launch({ kind: 'sweep', seat, amount, counted, from, to: this.potPile.group.position, delay, dur: 0.55 });
+  }
+
+  private planPayouts(settle: { winners: Array<{ seat: SeatId; won: number }>; uncontested: boolean }): void {
+    const base = settle.uncontested ? 0.9 : 1.9;
+    settle.winners.forEach((w, i) => {
+      this.stackPending[w.seat] += w.won;
+      this.launch({
+        kind: 'pay',
+        seat: w.seat,
+        amount: w.won,
+        counted: false,
+        from: this.potPile.group.position,
+        to: this.stackPile[w.seat].group.position,
+        delay: base + i * 0.15,
+        dur: 0.85,
+      });
+    });
+  }
+
+  private launch(o: { kind: 'sweep' | 'pay'; seat: SeatId; amount: number; counted: boolean; from: THREE.Vector3; to: THREE.Vector3; delay: number; dur: number }): void {
+    const used = new Set(this.flights.map((f) => f.carry));
+    const carry = this.flightCarries.find((c) => !used.has(c));
+    if (!carry) {
+      if (o.kind === 'sweep') this.hBet[o.seat] = null;
+      else this.potAdjust -= o.amount;
+      this.land({ ...o, carry: this.flightCarries[0], t: 0, started: true } as Flight);
+      return;
+    }
+    this.flights.push({ ...o, carry, from: o.from.clone(), to: o.to.clone(), t: 0, started: false });
+  }
+
+  private land(f: Flight): void {
+    if (f.kind === 'sweep') {
+      this.potAdjust += f.amount;
+    } else {
+      this.stackPending[f.seat] = Math.max(0, this.stackPending[f.seat] - f.amount);
+    }
+    this.refreshPiles();
+  }
+
+  private stepFlights(dt: number): void {
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const f = this.flights[i];
+      f.t += dt;
+      if (f.t < f.delay) continue;
+      if (!f.started) {
+        f.started = true;
+        if (f.kind === 'sweep') this.hBet[f.seat] = null;
+        else this.potAdjust -= f.amount;
+        f.carry.set(f.amount);
+        this.refreshPiles();
+      }
+      const u = clamp01((f.t - f.delay) / f.dur);
+      const e = easeInOut(u);
+      f.carry.group.position.set(
+        f.from.x + (f.to.x - f.from.x) * e,
+        this.TOP + 0.02 + 0.09 * Math.sin(Math.PI * u),
+        f.from.z + (f.to.z - f.from.z) * e,
+      );
+      if (u >= 1) {
+        f.carry.set(0);
+        this.flights.splice(i, 1);
+        this.land(f);
+      }
+    }
+  }
+
+  /** Drops every chip animation on the spot (a new hand starts, or the table goes quiet). */
+  private resetChipMotion(): void {
+    for (const g of this.gestures.values()) this.poseRest(g.seat);
+    this.gestures.clear();
+    for (const f of this.flights) f.carry.set(0);
+    this.flights.length = 0;
+    for (const seat of SEAT_ORDER) {
+      this.hStack[seat] = null;
+      this.hBet[seat] = null;
+      this.stackPending[seat] = 0;
+      this.carry[seat].set(0);
+    }
+    this.potAdjust = 0;
+    this.settle = null;
+    this.refreshPiles();
+  }
+
+  private cardsSpot(seat: SeatId, out: THREE.Vector3): THREE.Vector3 {
+    const l = this.layout[seat];
+    return out.set(l.cardX, this.TOP + 0.012, l.cardZ);
+  }
+
+  private stepGestures(dt: number): void {
+    for (const g of this.gestures.values()) {
+      if (this.stepGesture(g, dt)) {
+        this.gestures.delete(g.seat);
+        this.poseRest(g.seat);
+      }
+    }
+  }
+
+  /** One frame of a gesture. Returns true when it is over. */
+  private stepGesture(g: Gesture, dt: number): boolean {
+    g.t += dt;
+    const seat = g.seat;
+    const rig = this.arms[seat];
+    const T = rig ? REACH : NO_ARM;
+    const target = this.tmpB;
+    const hand = this.tmpC;
+    let weight = 1;
+    const rest = this.tmpD;
+    if (rig) this.restPoint(seat, rest);
+    else rest.copy(this.stackPile[seat].group.position).setY(this.TOP + 0.12);
+
+    if (g.kind === 'chips') {
+      const t1 = T.reach;
+      const t2 = t1 + T.grab;
+      const t3 = t2 + T.push;
+      const t4 = t3 + T.rel;
+      const t5 = t4 + T.back;
+      const S = this.pileTop(this.stackPile[seat], this.tmpA);
+      const Sx = S.x, Sy = S.y, Sz = S.z;
+      const B = this.pileTop(this.betPile[seat], this.tmpA);
+      const Bx = B.x, By = B.y, Bz = B.z;
+      const hover = 0.055;
+      const low = 0.014;
+      if (g.t < t1) {
+        const u = easeInOut(clamp01(g.t / t1));
+        weight = u;
+        target.set(Sx, Sy + hover, Sz);
+      } else if (g.t < t2) {
+        const u = easeInOut(clamp01((g.t - t1) / T.grab));
+        target.set(Sx, Sy + hover - (hover - low) * u, Sz);
+        if (!g.grabbed && u > 0.7) {
+          g.grabbed = true;
+          this.hStack[seat] = null;
+          this.carry[seat].set(g.amount);
+          this.refreshPiles();
+        }
+      } else if (g.t < t3) {
+        if (!g.grabbed) {
+          g.grabbed = true;
+          this.hStack[seat] = null;
+          this.carry[seat].set(g.amount);
+          this.refreshPiles();
+        }
+        const u = easeInOut(clamp01((g.t - t2) / T.push));
+        target.set(Sx + (Bx - Sx) * u, Sy + low + (By - Sy) * u + 0.045 * Math.sin(Math.PI * u), Sz + (Bz - Sz) * u);
+      } else if (g.t < t4) {
+        if (!g.released) {
+          g.released = true;
+          this.hBet[seat] = null;
+          this.carry[seat].set(0);
+          this.refreshPiles();
+        }
+        target.set(Bx, By + low + 0.01, Bz);
+      } else if (g.t < t5) {
+        const u = easeInOut(clamp01((g.t - t4) / T.back));
+        weight = 1 - u;
+        target.set(Bx, By + low + 0.01 + 0.05 * u, Bz);
+      } else {
+        return true;
+      }
+      // chips travel in the fingers
+      if (g.grabbed && !g.released) {
+        if (rig) rig.getHandPosition(hand);
+        else hand.copy(target);
+        this.carry[seat].group.position.set(hand.x, hand.y - 0.012, hand.z);
+      }
+    } else if (g.kind === 'check') {
+      const total = 0.34 + 0.5 + 0.34;
+      if (g.t >= total) return true;
+      const c = this.cardsSpot(seat, this.tmpA);
+      if (g.t < 0.34) {
+        const u = easeInOut(g.t / 0.34);
+        weight = u;
+        target.set(c.x, c.y + 0.05, c.z);
+      } else if (g.t < 0.84) {
+        const v = (g.t - 0.34) / 0.5;
+        target.set(c.x, c.y + 0.05 - 0.04 * ((1 - Math.cos(4 * Math.PI * v)) / 2), c.z);
+      } else {
+        const u = easeInOut((g.t - 0.84) / 0.34);
+        weight = 1 - u;
+        target.set(c.x, c.y + 0.05 + 0.04 * u, c.z);
+      }
+    } else {
+      const total = 0.36 + 0.15 + 0.3 + 0.36;
+      if (g.t >= total) return true;
+      const c = this.cardsSpot(seat, this.tmpA);
+      const f = this.frame[seat];
+      // towards the middle of the table (the way the cards are mucked)
+      const dx = -f.s * 0.14;
+      const dz = -f.c * 0.14;
+      if (g.t < 0.36) {
+        const u = easeInOut(g.t / 0.36);
+        weight = u;
+        target.set(c.x - dx * 0.2, c.y + 0.05 - 0.036 * u, c.z - dz * 0.2);
+      } else if (g.t < 0.51) {
+        target.set(c.x - dx * 0.2, c.y + 0.014, c.z - dz * 0.2);
+      } else if (g.t < 0.81) {
+        if (!g.mucked) {
+          g.mucked = true;
+          if (this.hole[seat][0].shown && !this.hole[seat][0].hideWhenDone) this.muck(seat);
+        }
+        const u = easeInOut((g.t - 0.51) / 0.3);
+        target.set(c.x - dx * 0.2 + dx * u, c.y + 0.014, c.z - dz * 0.2 + dz * u);
+      } else {
+        const u = easeInOut((g.t - 0.81) / 0.36);
+        weight = 1 - u;
+        target.set(c.x + dx * 0.8, c.y + 0.014 + 0.05 * u, c.z + dz * 0.8);
+      }
+    }
+
+    if (rig) {
+      // the hand travels from its resting place to the goal (never through the table), and the arm is always posed by IK
+      // for the seats whose resting arm is on the rail
+      const a = clamp01(weight);
+      const ik = !!IK_REST[seat];
+      target.set(rest.x + (target.x - rest.x) * a, rest.y + (target.y - rest.y) * a, rest.z + (target.z - rest.z) * a);
+      const f = this.frame[seat];
+      const d = (target.x - f.ox) * f.s + (target.z - f.oz) * f.c;
+      if ((ik || a > 0.02) && d > EDGE - 0.06 && d < RAIL_IN + WRIST_BACK[seat]) {
+        const k = d < EDGE ? (d - (EDGE - 0.06)) / 0.06 : 1;
+        target.y = Math.max(target.y, RAIL_Y + HOVER * k);
+      }
+      const w = ik ? 1 : Math.min(1, a * 4);
+      const sh = this.shoulder0[seat];
+      const lean = sh ? clamp01((sh.distanceTo(target) - rig.naturalReach * 0.85) / 0.14) * w : 0;
+      rig.setPose(target, w, lean);
+    }
+    return false;
+  }
+
   private showIdle(): void {
     this.idle = true;
     this.handNumber = -1;
     this.clearCards();
+    this.resetChipMotion();
+    this.tPot = 0;
     for (const seat of SEAT_ORDER) {
       const l = this.layout[seat];
-      this.stackPile[seat].set(IDLE_STACK[seat]);
-      this.betPile[seat].set(0);
+      this.tStack[seat] = IDLE_STACK[seat];
+      this.tBet[seat] = 0;
       this.think[seat].visible = false;
       this.bubbles[seat].hide();
       if (seat === 'player') continue;
@@ -961,7 +1424,7 @@ export class PokerTableView {
         );
       }
     }
-    this.potPile.set(0);
+    this.refreshPiles();
     this.glow.visible = false;
     const bl = this.layout.pug;
     this.btnX = bl.buttonX;

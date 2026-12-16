@@ -10,5 +10,6 @@ export function createPokerGame(events: PokerEvents): IPokerGame {
     fish: createAI('fish'),
     fox: createAI('fox'),
   };
-  return new PokerGame(events, ais);
+  // a longer pause between streets, so every bet has time to be pushed forward before the chips are swept in
+  return new PokerGame(events, ais, { streetMs: 1700 });
 }

@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createDealer, createStaticArm, createTableShell } from '../shared/casino-look';
 import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
 import { PokerTableView } from './poker-table-view';
+import { createArmRig } from './poker/poker-arms';
 import { createPokerGame } from './poker/poker-factory';
 import { IPokerGame, MAX_BUY_IN, MIN_BUY_IN, PlayerAction, PokerEvents } from './poker/poker-types';
 
@@ -1896,6 +1897,28 @@ export class CasinoFloorScene {
   }
 
   /** An old, grumpy pug in a cardigan, smoking at the poker table with a cup of coffee. */
+  /** Gives a loaded character a pair of reaching arms for betting (and hides the chips baked into the model). */
+  private rigArm(seat: 'pug' | 'fox' | 'whale' | 'fish', model: THREE.Object3D, table: THREE.Group): void {
+    model.traverse((o) => {
+      if (/^(Q_Chips|W_Chips)/.test(o.name)) o.visible = false; // the real chips are drawn by the poker table view
+    });
+    if (seat === 'pug') {
+      // his idle right arm used to rest partly inside the rail; lift it so it lies on top
+      for (const name of ['Elbow1', 'ForeArm1', 'Paw1']) {
+        const part = model.getObjectByName(name);
+        if (part) part.position.y += 0.035;
+      }
+    }
+    let rig = null;
+    try {
+      table.updateWorldMatrix(true, true);
+      rig = createArmRig(seat, model, table);
+    } catch (error) {
+      console.error('The poker arms for ' + seat + ' could not be rigged', error);
+    }
+    this.pokerView?.attachArm(seat, rig);
+  }
+
   /** The small, terrified fish, shaking at the table. */
   private buildFish(table: THREE.Group): void {
     const A = 1.9;
@@ -1919,6 +1942,7 @@ export class CasinoFloorScene {
         });
         this.fishScene = gltf.scene;
         fish.add(gltf.scene);
+        this.rigArm('fish', gltf.scene, table);
       },
       undefined,
       () => {
@@ -1949,6 +1973,18 @@ export class CasinoFloorScene {
           }
         });
         whale.add(gltf.scene);
+        // his cash piles shrink and move over to his left, leaving the space in front of his right hand for chips
+        for (const name of ['W_Cash', 'W_Bands']) {
+          const cash = gltf.scene.getObjectByName(name);
+          if (cash) {
+            cash.scale.setScalar(0.6);
+            cash.position.set(0.35, 0.144, 0.34);
+            // fixed to the seat, not to his body, so it stays put when he leans in to bet
+            gltf.scene.updateWorldMatrix(true, true);
+            whale.attach(cash);
+          }
+        }
+        this.rigArm('whale', gltf.scene, table);
       },
       undefined,
       () => {
@@ -1979,6 +2015,7 @@ export class CasinoFloorScene {
           }
         });
         fox.add(gltf.scene);
+        this.rigArm('fox', gltf.scene, table);
       },
       undefined,
       () => {
@@ -2131,6 +2168,7 @@ export class CasinoFloorScene {
           if (o.name === 'Head') this.glbHead = o;
         });
         pug.add(gltf.scene);
+        this.rigArm('pug', gltf.scene, table);
       },
       undefined,
       () => {
