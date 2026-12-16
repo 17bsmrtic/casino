@@ -3,10 +3,13 @@
  * Plain TypeScript: no Angular / Three imports.
  */
 import {
-  ActionRecord, Card, IPokerGame, MAX_BUY_IN, MIN_BUY_IN, Phase, PlayerAction, PokerAI, PokerEvents,
-  PokerSnapshot, SEAT_NAME, SEAT_ORDER, SeatId, SeatState, ShowdownResult, cardName,
+  ActionRecord, Card, IPokerGame, KILL_MS, KILL_TIMELINE, MAX_BUY_IN, MIN_BUY_IN, Phase, PlayerAction, PokerAI, PokerEvents,
+  PokerSnapshot, SEAT_NAME, SEAT_ORDER, SeatId, SeatState, ShowdownResult, TILT_SEAT, cardName,
 } from './poker-types';
-import { HandEngine, REBUY_BELOW } from './poker-engine';
+import { HandEngine, HandResults, REBUY_BELOW } from './poker-engine';
+import { categoryOf, evaluate } from './poker-eval';
+import { TILT, TiltMeter } from './poker-tilt';
+import type { TiltAware } from './poker-ai-tilt';
 
 export type AISeatId = Exclude<SeatId, 'player'>;
 
@@ -27,7 +30,7 @@ export interface PokerOptions {
   cancel: (handle: unknown) => void;
 }
 
-export const DEFAULT_AI_STACKS: Record<AISeatId, number> = { pug: 150, whale: 200, fox: 200, fish: 100 };
+export const DEFAULT_AI_STACKS: Record<AISeatId, number> = { pug: 150, tilt: 200, fox: 200, fish: 100 };
 
 export function defaultOptions(): PokerOptions {
   return {
@@ -75,11 +78,22 @@ export class PokerGame implements IPokerGame {
   private gen = 0;
   private disposed = false;
   private humanSeated = false;
+  /** Seats shot by the Tilt Monster (the human is in here only while his death plays). Cleared by sitDown(). */
+  private dead = new Set<SeatId>();
+  private meter = new TiltMeter();
+  /** The tilt seat's stack when the current hand started. */
+  private tiltStart = 0;
+  private killVictim: SeatId | null = null;
 
   constructor(private events: PokerEvents, private ais: Record<AISeatId, PokerAI>, options?: Partial<PokerOptions>) {
     const d = defaultOptions();
     this.o = { ...d, ...(options ?? {}), aiStacks: { ...d.aiStacks, ...(options?.aiStacks ?? {}) } };
-    this.stacks = { pug: this.o.aiStacks.pug, whale: this.o.aiStacks.whale, fox: this.o.aiStacks.fox, fish: this.o.aiStacks.fish, player: 0 };
+    this.stacks = this.freshStacks(0);
+    this.meter.onChange = c => { if (!this.disposed) this.events.tilt(c.level, c.delta, c.cause, c.reason); };
+  }
+
+  private freshStacks(player: number): Record<SeatId, number> {
+    return { pug: this.o.aiStacks.pug, tilt: this.o.aiStacks.tilt, fox: this.o.aiStacks.fox, fish: this.o.aiStacks.fish, player };
   }
 
   /* ------------------------------ IPokerGame ------------------------------ */
@@ -91,9 +105,16 @@ export class PokerGame implements IPokerGame {
     if (this.disposed) throw new Error('game disposed');
     if (this.humanSeated) throw new Error('already seated');
     this.humanSeated = true;
-    this.stacks = { pug: this.o.aiStacks.pug, whale: this.o.aiStacks.whale, fox: this.o.aiStacks.fox, fish: this.o.aiStacks.fish, player: buyIn };
+    // everybody who was shot is back, with fresh stacks, and the monster has cooled down
+    this.dead.clear();
+    this.killVictim = null;
+    this.stacks = this.freshStacks(buyIn);
+    const prevLevel = this.meter.level;
+    this.meter.reset(TILT.startLevel);
+    if (prevLevel !== this.meter.level) this.events.tilt(this.meter.level, this.meter.level - prevLevel, null, 'New game');
     this.handNumber = 0;
-    this.button = SEAT_ORDER[Math.floor(this.o.rng() * SEAT_ORDER.length) % SEAT_ORDER.length];
+    const living = this.living();
+    this.button = living[Math.floor(this.o.rng() * living.length) % living.length];
     this.startHand();
   }
 
@@ -114,6 +135,8 @@ export class PokerGame implements IPokerGame {
 
   standUp(): number {
     if (!this.humanSeated) return 0;
+    // the human is being shot: his chips are forfeit, the sequence plays out and playerKilled() follows on time
+    if (this.dead.has('player')) return 0;
     this.gen++;
     this.cancelAll();
     this.thinking = null;
@@ -130,6 +153,7 @@ export class PokerGame implements IPokerGame {
     this.syncStacks();
     this.stacks.player = 0;
     this.humanSeated = false;
+    this.killVictim = null; // a kill that was playing is abandoned: the victim (if an AI) stays dead until the next sitDown()
     this.phase = 'away';
     this.handLive = false;
     this.engine = null;
@@ -168,14 +192,26 @@ export class PokerGame implements IPokerGame {
 
   /* ------------------------------ hand flow ------------------------------ */
 
-  private blankActions(): Record<SeatId, string> { return { pug: '', whale: '', player: '', fox: '', fish: '' }; }
+  private blankActions(): Record<SeatId, string> { return { pug: '', tilt: '', player: '', fox: '', fish: '' }; }
+
+  /** Seats that take part in hands: not dead, and the human only while seated. In SEAT_ORDER order. */
+  private living(): SeatId[] {
+    return SEAT_ORDER.filter(s => !this.dead.has(s) && (s !== 'player' || this.humanSeated));
+  }
 
   private checkBuyIn(n: number): void {
     if (!Number.isInteger(n) || n < MIN_BUY_IN || n > MAX_BUY_IN) throw new Error(`Buy-in must be between ${MIN_BUY_IN} and ${MAX_BUY_IN}`);
   }
 
+  /** The button moves to the next living seat clockwise. */
   private rotateButton(): void {
-    this.button = SEAT_ORDER[(SEAT_ORDER.indexOf(this.button) + 1) % SEAT_ORDER.length];
+    const n = SEAT_ORDER.length;
+    const living = this.living();
+    let i = SEAT_ORDER.indexOf(this.button);
+    for (let k = 0; k < n; k++) {
+      i = (i + 1) % n;
+      if (living.includes(SEAT_ORDER[i])) { this.button = SEAT_ORDER[i]; return; }
+    }
   }
 
   private syncStacks(): void {
@@ -184,8 +220,16 @@ export class PokerGame implements IPokerGame {
   }
 
   private startHand(): void {
+    const living = this.living();
+    if (living.length < 2) { // cannot happen (the monster never dies and the human is seated); stay safe anyway
+      this.phase = 'between';
+      this.message = 'Waiting for players...';
+      this.emitSnapshot();
+      return;
+    }
+    if (!living.includes(this.button)) this.rotateButton();
     this.handNumber++;
-    for (const s of SEAT_ORDER) {
+    for (const s of living) {
       if (s === 'player') continue;
       if (this.stacks[s] < REBUY_BELOW) {
         this.stacks[s] = this.o.aiStacks[s];
@@ -195,8 +239,9 @@ export class PokerGame implements IPokerGame {
     this.lastAction = this.blankActions();
     this.revealed.clear();
     this.thinking = null;
-    for (const s of SEAT_ORDER) if (s !== 'player') { try { this.ais[s].newHand?.(); } catch { /* ignore */ } }
-    this.engine = new HandEngine(SEAT_ORDER.map(s => ({ seat: s, stack: this.stacks[s] })), this.button, this.o.rng);
+    for (const s of living) if (s !== 'player') { try { this.ais[s].newHand?.(); } catch { /* ignore */ } }
+    this.tiltStart = this.stacks[TILT_SEAT];
+    this.engine = new HandEngine(living.map(s => ({ seat: s, stack: this.stacks[s] })), this.button, this.o.rng);
     this.engine.start();
     this.handLive = true;
     this.phase = 'dealing';
@@ -252,6 +297,7 @@ export class PokerGame implements IPokerGame {
     this.thinking = null;
     const ctx = eng.buildContext(seat);
     let action: PlayerAction;
+    if (seat === TILT_SEAT) { const t = this.ais['tilt'] as Partial<TiltAware>; if (typeof t.setTilt === 'function') t.setTilt(this.meter.level); }
     try { action = this.ais[seat as AISeatId].decide(ctx); } catch { action = { kind: ctx.legal.canCheck ? 'check' : 'fold' }; }
     this.act(seat, action, ctx.legal.isOpeningBet);
     this.proceed();
@@ -259,10 +305,62 @@ export class PokerGame implements IPokerGame {
 
   private act(seat: SeatId, action: PlayerAction, wasOpening: boolean): void {
     const eng = this.engine!;
+    const lastAggr = eng.buildContext(seat).lastAggressor; // who was the aggressor before this action
     const rec = eng.applyAction(seat, action);
     const text = actionText(rec, wasOpening);
     this.lastAction[seat] = text;
     this.events.action(seat, rec, text);
+    this.tiltOnAction(seat, rec, lastAggr);
+  }
+
+  /* ------------------------------ tilt meter ------------------------------ */
+
+  private nameOf(s: SeatId): string { return s === 'player' ? 'You' : SEAT_NAME[s]; }
+
+  /** Bar changes caused by a single action: being re-raised and being bullied off a pot. */
+  private tiltOnAction(seat: SeatId, rec: ActionRecord, lastAggr: SeatId | null): void {
+    const eng = this.engine;
+    if (!eng || !eng.has(TILT_SEAT)) return;
+    const t = eng.seatView(TILT_SEAT);
+    if (seat === TILT_SEAT) {
+      if (rec.kind === 'fold' && rec.street !== 'preflop' && t.total > 0 && lastAggr && lastAggr !== TILT_SEAT) {
+        this.meter.add(TILT.foldAfterInvest, lastAggr, `Bullied off the pot by ${this.nameOf(lastAggr)}`);
+      }
+    } else if (rec.kind === 'raise' && !t.folded) {
+      if (lastAggr === TILT_SEAT) this.meter.add(TILT.reraised, seat, `Raised by ${this.nameOf(seat)}`);
+      else this.meter.add(TILT.pressure, seat, `Pushed around by ${this.nameOf(seat)}`);
+    }
+  }
+
+  /** Bar changes caused by the end of a hand (showdown losses, wins, time passing). */
+  private tiltOnHandResult(res: HandResults): void {
+    const eng = this.engine;
+    if (!eng) return;
+    if (eng.has(TILT_SEAT)) {
+      const v = eng.seatView(TILT_SEAT);
+      if (v.total > 0) {
+        const got = res.winners.find(w => w.seat === TILT_SEAT)?.won ?? 0;
+        const net = got - v.total;
+        const sd = res.showdown.find(r => r.seat === TILT_SEAT);
+        const main = res.winners.filter(w => w.seat !== TILT_SEAT).sort((a, b) => b.won - a.won)[0];
+        if (net < 0 && sd && main) {
+          const lost = -net;
+          let d = TILT.loseBase + TILT.loseScale * Math.min(1, lost / Math.max(TILT.loseMinStack, this.tiltStart));
+          const strong = categoryOf(evaluate([sd.hole[0], sd.hole[1], ...eng.board])) >= 2;
+          if (strong) d *= TILT.badBeatMult;
+          this.meter.add(d, main.seat, `${strong ? 'Bad beat by' : 'Beaten by'} ${this.nameOf(main.seat)}`);
+          if (v.allIn) this.meter.add(TILT.allInLossExtra, main.seat, `Lost an all-in to ${this.nameOf(main.seat)}`);
+        } else if (net < 0 && !sd && main && -net >= TILT.lostPotMinChips) {
+          const d = TILT.lostPotBase + TILT.lostPotScale * Math.min(1, -net / Math.max(TILT.loseMinStack, this.tiltStart));
+          this.meter.add(d, main.seat, `Lost a pot to ${this.nameOf(main.seat)}`);
+        } else if (net > 0) {
+          const k = Math.max(TILT.winScaleMin, Math.min(TILT.winScaleMax, net / TILT.winRefChips));
+          this.meter.calm(TILT.winCalm * k, 'Won a pot', TILT_SEAT);
+        }
+      }
+    }
+    this.meter.calm(TILT.handCalm, 'Cooling off');
+    this.meter.decayContributions();
   }
 
   private finishHand(): void {
@@ -271,6 +369,7 @@ export class PokerGame implements IPokerGame {
     this.thinking = null;
     this.syncStacks();
     for (const r of res.showdown) this.revealed.add(r.seat);
+    this.tiltOnHandResult(res);
     this.phase = 'showdown';
     this.message = this.resultMessage(res.winners, res.showdown, res.uncontested);
     if (!res.uncontested) this.events.dealer('Showdown');
@@ -283,6 +382,61 @@ export class PokerGame implements IPokerGame {
   private afterHand(): void {
     this.phase = 'between';
     this.revealed.clear();
+    if (this.meter.pending && this.humanSeated) { this.startKill(); return; }
+    this.continueAfterHand();
+  }
+
+  /* ------------------------------ the kill ------------------------------ */
+
+  /** The bar is full and the hand is over: the monster shoots. Freezes the game for KILL_MS. */
+  private startKill(): void {
+    const victim = this.meter.resolveVictim(this.living(), this.o.rng);
+    if (!victim) { this.meter.afterKill(); this.continueAfterHand(); return; }
+    this.killVictim = victim;
+    this.dead.add(victim);
+    this.stacks[victim] = 0;
+    // the button never rests on a dead seat: step back so the next rotation lands on the natural next seat
+    if (this.button === victim) {
+      const n = SEAT_ORDER.length;
+      const living = this.living();
+      let i = SEAT_ORDER.indexOf(victim);
+      for (let k = 0; k < n; k++) {
+        i = (i - 1 + n) % n;
+        if (living.includes(SEAT_ORDER[i])) { this.button = SEAT_ORDER[i]; break; }
+      }
+    }
+    this.thinking = null;
+    this.phase = 'shooting';
+    this.message = victim === 'player' ? `${SEAT_NAME[TILT_SEAT]} is aiming at you!` : `${SEAT_NAME[TILT_SEAT]} blows his top at ${SEAT_NAME[victim]}!`;
+    this.events.shot(TILT_SEAT, victim, KILL_MS);
+    this.emitSnapshot();
+    this.later(KILL_TIMELINE.holster, () => { if (this.meter.pending) { this.meter.afterKill(); this.emitSnapshot(); } });
+    this.later(KILL_MS, () => this.endKill());
+  }
+
+  private endKill(): void {
+    const victim = this.killVictim;
+    this.killVictim = null;
+    if (this.meter.pending) this.meter.afterKill();
+    if (victim === 'player') {
+      this.humanSeated = false;
+      this.dead.delete('player');
+      this.stacks.player = 0;
+      this.handLive = false;
+      this.engine = null;
+      this.revealed.clear();
+      this.thinking = null;
+      this.phase = 'away';
+      this.message = 'Take a seat to play.';
+      this.emitSnapshot();
+      this.events.playerKilled();
+      return;
+    }
+    this.continueAfterHand();
+  }
+
+  private continueAfterHand(): void {
+    this.phase = 'between';
     if (this.stacks.player <= 0) {
       this.phase = 'busted';
       this.message = "You're out of chips.";
@@ -324,6 +478,12 @@ export class PokerGame implements IPokerGame {
     const eng = this.engine;
     const inHandPhase = this.handLive && eng !== null;
     const seats: SeatState[] = SEAT_ORDER.map(seat => {
+      if (this.dead.has(seat)) {
+        return {
+          seat, name: SEAT_NAME[seat], stack: 0, bet: 0, folded: false, allIn: false, inHand: false,
+          isButton: false, hole: null, thinking: false, lastAction: '', dead: true,
+        };
+      }
       const v = inHandPhase && eng!.has(seat) ? eng!.seatView(seat) : null;
       let hole: [Card, Card] | null = null;
       if (v && eng) {
@@ -343,6 +503,7 @@ export class PokerGame implements IPokerGame {
         hole,
         thinking: this.thinking === seat,
         lastAction: this.lastAction[seat],
+        dead: false,
       };
     });
     let legal = null;
@@ -361,6 +522,8 @@ export class PokerGame implements IPokerGame {
       legal,
       toCall,
       message: this.message,
+      tilt: this.meter.level,
+      tiltTarget: this.meter.target && !this.dead.has(this.meter.target) ? this.meter.target : null,
     };
   }
 

@@ -14,7 +14,7 @@
  *   4.. finger bones (fox only, origin = finger base, curl about a horizontal axis)
  */
 
-export type ArmSeat = 'pug' | 'whale' | 'fox' | 'fish';
+export type ArmSeat = 'pug' | 'whale' | 'fox' | 'fish' | 'tilt';
 export type V3 = [number, number, number];
 
 /** How a mesh is bound. S/E/W = rigid to shoulder/elbow/wrist bone; tube = sleeve covering the whole arm
@@ -61,6 +61,8 @@ export interface ArmDef {
   maxStretch: number;
   /** 0..1 how much the hand is levelled (palm down, fingers horizontal) when reaching */
   flatten: number;
+  /** largest finger curl (rad) at grip = 1; default 0.85 (fingertips would dig into the felt beyond that) */
+  maxCurl?: number;
   /** pole hint (elbow direction) for the right arm: outward (-x) and down */
   poleHint: V3;
   /** 0..1 blend of the hint into the rest-swivel-preserving pole */
@@ -205,6 +207,47 @@ export const ARM_DEFS: Record<ArmSeat, ArmDef> = {
       { name: 'Q_CardG0', bind: 'W' },
     ],
     fingers: [],
+  },
+  /* tilt: rolled sleeve tube, forearm skin tube with tattoo decal, cuff, paw + fixed thumb and four fingers on the -x arm
+   * (measured from public/assets/tilt.glb, see tilt-arm.json). The fingers curl up to 1.35 rad so they can wrap the pistol grip. */
+  tilt: {
+    seat: 'tilt',
+    S: [-0.32, 0.64, 0.0],
+    E: [-0.4, 0.47, 0.34],
+    W: [-0.24, 0.42, 0.62],
+    P: [-0.2147, 0.3756, 0.6935],
+    handAxis: [0.06, -0.068, 0.17],
+    handDown: [0, -1, 0],
+    tip: [-0.18, 0.352, 0.79],
+    wristSplitBack: 0.07,
+    bwElbow: 0.085,
+    bwWrist: 0.05,
+    rampLen: 0.09,
+    bodyR0: 0.07,
+    bodyR1: 0.11,
+    sleeveWrist: true,
+    maxStretch: 1.25,
+    flatten: 1,
+    poleHint: [-0.55, 0.9, 0], // elbow rides up and out so it clears the rail (top 0.99 m) when he reaches across it
+    poleHintAmount: 0.75,
+    maxCurl: 1.35,
+    parts: [
+      { name: 'T_Sleeve-1', bind: 'tube' },
+      { name: 'T_Cuff-1', bind: 'tube' },
+      { name: 'T_Arm-1', bind: 'tube' },
+      { name: 'T_Ink-1', bind: 'tube' },
+      { name: 'T_Paw-1', bind: 'W' },
+      { name: 'T_Fing-1_0', bind: 'F0' },
+      { name: 'T_Fing-1_1', bind: 'F1' },
+      { name: 'T_Fing-1_2', bind: 'F2' },
+      { name: 'T_Fing-1_3', bind: 'F3' },
+    ],
+    fingers: [
+      { base: [-0.1686, 0.4028, 0.7061], dir: [0.279, -0.513, 0.811] },
+      { base: [-0.1935, 0.4028, 0.7147], dir: [0.279, -0.513, 0.811] },
+      { base: [-0.2184, 0.4028, 0.7233], dir: [0.279, -0.513, 0.811] },
+      { base: [-0.2433, 0.4028, 0.7318], dir: [0.279, -0.513, 0.811] },
+    ],
   },
 };
 
@@ -573,6 +616,18 @@ export class ArmSolver {
   clamped = false;
   /** true while the last solve produced a (partly) blended-in IK pose */
   active = false;
+  /**
+   * Optional explicit hand orientation (used by the tilt monster to aim a pistol). When `aimActive` the hand axis
+   * (wrist -> fingertips) points along `aim` (unit vector, model space) and the palm side is rolled `aimRoll` radians
+   * from straight down about that axis (+90 deg = palm faces the model's +x side, thumb up for the right hand),
+   * instead of the levelled hand. The hand is then fully oriented (flatten = 1).
+   */
+  aimActive = false;
+  readonly aim = new Float64Array([0, 0, 1]);
+  aimRoll = 0;
+  /** the world's "down" in model space (differs from (0,-1,0) while the body leans); the roll is measured from it */
+  readonly aimDown = new Float64Array([0, -1, 0]);
+  private aimN = new Float64Array(3);
   /** comfortable max shoulder->palm distance, natural and with full stretch */
   readonly naturalReach: number;
   readonly reach: number;
@@ -662,12 +717,12 @@ export class ArmSolver {
     }
     const S = def.S;
     const T = this.t3; T[0] = tx; T[1] = ty; T[2] = tz;
-    const flat = def.flatten;
+    const flat = this.aimActive ? 1 : def.flatten;
 
     // initial hand yaw: direction shoulder -> target (horizontal)
     this.horizDir(T[0] - S[0], T[2] - S[2], this.a1);
-    // initial hand world rotation guess: levelled hand
-    this.levelHand(this.a1, this.Rh);
+    // initial hand world rotation guess: levelled hand (or the explicit aim)
+    this.orientHand(this.a1, this.Rh);
     m3ToQuat(this.Rh, this.qh);
     // pass loop: refine the wrist target and the yaw from the elbow position
     this.q2[0] = 0; this.q2[1] = 0; this.q2[2] = 0; this.q2[3] = 1;
@@ -681,7 +736,7 @@ export class ArmSolver {
       if (pass < 2) {
         // update hand yaw from elbow -> target (q3 of the last pass is kept so that Wt and q3 stay consistent)
         this.horizDir(T[0] - this.e1[0], T[2] - this.e1[2], this.a1);
-        this.levelHand(this.a1, this.Rh);
+        this.orientHand(this.a1, this.Rh);
         m3ToQuat(this.Rh, this.qh);
       }
     }
@@ -759,6 +814,25 @@ export class ArmSolver {
     out[0] = dx / l; out[1] = 0; out[2] = dz / l;
   }
 
+  /** hand rotation for the current mode: explicit aim + roll, or the levelled hand along the horizontal direction `a1` */
+  private orientHand(a1: Vec, out: Vec): void {
+    if (!this.aimActive) {
+      this.levelHand(a1, out);
+      return;
+    }
+    const a = this.aim, n = this.aimN;
+    // palm side = down rotated about the axis by the roll: down*cos + (a x down)*sin
+    const c = Math.cos(this.aimRoll), s = Math.sin(this.aimRoll);
+    const dn = this.aimDown;
+    cross(a, dn, n);
+    n[0] = dn[0] * c + n[0] * s;
+    n[1] = dn[1] * c + n[1] * s;
+    n[2] = dn[2] * c + n[2] * s;
+    if (len(n) < 1e-6) { n[0] = 0; n[1] = 0; n[2] = 1; } // aim straight up/down: any perpendicular
+    frame(a, n, this.F1);
+    m3mulT(this.F1, this.g.F0, out);
+  }
+
   /** rotation taking the rest hand frame to the levelled frame (axis = a1 horizontal, palm down) */
   private levelHand(a1: Vec, out: Vec): void {
     frame(a1, this.down, this.F1);
@@ -828,7 +902,7 @@ export class ArmSolver {
     const def = this.def;
     const nf = def.fingers.length;
     if (nf === 0) return;
-    const ang = clamp(grip, 0, 1) * 0.85; // radians of curl at full grip (fingertips would dig into the felt beyond this)
+    const ang = clamp(grip, 0, 1) * (def.maxCurl ?? 0.85); // radians of curl at full grip (the default keeps the fingertips out of the felt)
     const c = Math.cos(ang), sn = Math.sin(ang);
     const Wp = R3 ? this.wrist : def.W;
     const Rh = this.m1;

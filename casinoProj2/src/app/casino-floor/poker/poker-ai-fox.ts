@@ -58,7 +58,7 @@ export class FoxAI implements PokerAI {
   private pfrDone = new Set<SeatId>();
   private forceNew = false;
 
-  constructor(private readonly seatRng?: () => number) {}
+  constructor(_seatRng?: () => number) {}
 
   newHand(): void {
     this.forceNew = true;
@@ -81,10 +81,6 @@ export class FoxAI implements PokerAI {
   private foldToBet(seat: SeatId): number {
     const s = this.st(seat);
     return (s.folds + 4 * 0.4) / (s.faced + 4);
-  }
-  private aggOf(seat: SeatId): number {
-    const s = this.st(seat);
-    return (s.bets + 2 * 0.3) / (s.acts + 2);
   }
 
   private observe(ctx: DecisionContext): void {

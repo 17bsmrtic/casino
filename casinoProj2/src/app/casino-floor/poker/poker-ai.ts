@@ -10,8 +10,11 @@ import {
   pick, preHand, raiseAction, shove, sizeTo,
 } from './poker-ai-util';
 import { FoxAI } from './poker-ai-fox';
+import { TiltAI } from './poker-ai-tilt';
 
 export { FOX } from './poker-ai-fox';
+export { TILT_AI, TiltAI } from './poker-ai-tilt';
+export type { TiltAware } from './poker-ai-tilt';
 
 /* ====================================================================
  *  FISH - timid, scared, calls with any piece of the board
@@ -324,12 +327,17 @@ class WhaleAI implements PokerAI {
  *  public API
  * ==================================================================== */
 
-export function createAI(seat: 'pug' | 'whale' | 'fish' | 'fox', rng?: () => number): PokerAI {
+/** Every character that has an AI. 'whale' is no longer a seat of the main table (SeatId) - he is waiting for the VIP salon. */
+export type AIKind = 'pug' | 'whale' | 'tilt' | 'fish' | 'fox';
+
+export function createAI(seat: AIKind, rng?: () => number): PokerAI {
   switch (seat) {
     case 'pug':
       return new PugAI();
     case 'whale':
       return new WhaleAI();
+    case 'tilt':
+      return new TiltAI();
     case 'fish':
       return new FishAI();
     case 'fox':
@@ -340,6 +348,7 @@ export function createAI(seat: 'pug' | 'whale' | 'fish' | 'fox', rng?: () => num
 const STYLES: Record<string, string> = {
   pug: 'Old Pug: grumpy and ultra-tight. Plays only pairs and big connectors (TJ, JQ, QK, AK), bets his strong hands, calls with medium ones, and rarely bluffs.',
   whale: 'The Whale: rich, loose and aggressive. Plays most hands, bets and raises big whenever he hits any piece of the board or a draw, and pays off too lightly.',
+  tilt: 'The Tilt Monster: a steamer. Tight and aggressive while calm, but every bad beat and every bully fills his bar: the angrier he gets the more hands he plays, the bigger he bets, the more he shoves. When the bar is full, somebody dies.',
   fish: 'Little Fish: timid and scared. Plays only decent starting hands, calls down with any piece of the board, but folds to big bets and when he misses.',
   fox: 'The Fox: the sharp one. Position-aware tight-aggressive, thinks in pot odds and ranges, mixes bluffs with value, and notices how you and the others play.',
 };

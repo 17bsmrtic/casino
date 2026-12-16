@@ -854,50 +854,17 @@ button.btn {
   height: 100%;
 }
 
-/* Hands shown at the end of a hand */
-.showdown {
-  position: absolute;
-  top: 13rem;
-  left: 50%;
-  width: min(30rem, calc(100% - 1.5rem));
-  padding: 0.45rem 0.7rem 0.55rem;
-  transform: translateX(-50%);
-  border: 2px solid rgba(210, 169, 79, 0.65);
-  border-radius: 0.75rem;
-  background: rgba(18, 7, 9, 0.82);
-  pointer-events: none;
-}
-.showdown h3 {
-  margin: 0 0 0.25rem;
-  font-size: 0.68rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  text-align: center;
-  color: rgba(250, 246, 236, 0.6);
-  font-weight: 600;
-}
-.sd-row {
-  display: grid;
-  grid-template-columns: 5.6rem auto 1fr auto;
-  align-items: center;
-  gap: 0.6rem;
-  margin-top: 0.25rem;
-  padding: 0.2rem 0.4rem;
-  border-left: 3px solid transparent;
-  border-radius: 0.3rem;
-  font-size: 0.82rem;
-  color: #faf6ec;
-}
-.sd-row.winner { border-left-color: var(--brass); background: rgba(210, 169, 79, 0.16); }
-.sd-name { font-weight: 700; }
-.sd-row.winner .sd-name { color: var(--brass); }
-.sd-cards { display: inline-flex; gap: 0.25rem; }
-.sd-hand { color: rgba(250, 246, 236, 0.85); }
-.sd-won { font-weight: 800; color: var(--brass); font-variant-numeric: tabular-nums; }
-.pcard.mini { width: 1.9rem; height: 2.6rem; border-radius: 0.28rem; }
-.pcard.mini .rank { top: 0.12rem; left: 0.2rem; font-size: 0.72rem; }
-.pcard.mini .suit { margin-top: 0.35rem; font-size: 1.15rem; }
-@media (max-width: 640px) {
-  .showdown { top: 12rem; }
-  .sd-row { grid-template-columns: 4.2rem auto 1fr auto; gap: 0.35rem; font-size: 0.72rem; }
-}
+.stack-row.dead { opacity: 0.55; border-left-color: #6b1b1b; }
+.stack-row.dead .nm { text-decoration: line-through; }
+.stack-row.dead .amt { color: #d86a5a; font-size: 0.7rem; letter-spacing: 0.1em; }
+.tilt { margin-top: 0.45rem; padding-top: 0.4rem; border-top: 1px solid rgba(201, 162, 74, 0.3); font-size: 0.72rem; color: rgba(250, 246, 236, 0.8); }
+.tilt-top { display: flex; justify-content: space-between; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+.tilt-bar { height: 0.55rem; margin-top: 0.25rem; border: 1px solid rgba(250, 246, 236, 0.35); border-radius: 0.3rem; background: rgba(0, 0, 0, 0.5); overflow: hidden; }
+.tilt-bar i { display: block; height: 100%; background: linear-gradient(90deg, #3fa34d, #e0c23a 45%, #e8772e 70%, #d8261c); transition: width 0.45s ease-out; }
+.tilt.hot .tilt-bar { animation: tilt-pulse 0.45s ease-in-out infinite alternate; border-color: #ff5a3c; }
+.tilt-note { margin: 0.25rem 0 0; color: #ff9a80; }
+@keyframes tilt-pulse { to { box-shadow: 0 0 0.6rem 0.1rem rgba(255, 70, 40, 0.85); } }
+.death { position: absolute; inset: 0; z-index: 30; pointer-events: none; display: grid; place-content: center; text-align: center; color: #fff; background: radial-gradient(ellipse at center, rgba(120, 0, 0, calc(var(--fx, 0) * 0.35)) 25%, rgba(70, 0, 0, calc(var(--fx, 0) * 0.85)) 70%, rgba(0, 0, 0, calc(var(--fx, 0))) 100%); }
+.death.over { background: #000; pointer-events: auto; }
+.death h2 { margin: 0; font-family: Georgia, serif; font-size: clamp(2rem, 7vw, 4.5rem); letter-spacing: 0.2em; text-transform: uppercase; color: #c01818; }
+.death p { margin: 0.8rem 0 0; opacity: 0.85; }

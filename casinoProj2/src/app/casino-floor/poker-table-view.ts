@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   ActionRecord,
   Card,
+  KILL_TIMELINE,
   PokerSnapshot,
   RANK_CHARS,
   SEAT_CHAIR,
@@ -43,8 +44,15 @@ const SCALE_HOLE = 1.25;
 const BOARD_SPACING = 0.15;
 const BOARD_Z = 0.05;
 
-const IDLE_STACK: Readonly<Record<SeatId, number>> = { pug: 120, whale: 185, fox: 90, fish: 60, player: 0 };
-const BUBBLE_Y: Readonly<Record<SeatId, number>> = { pug: 1.7, whale: 2.15, fox: 2.2, fish: 1.75, player: 1.6 };
+const IDLE_STACK: Readonly<Record<SeatId, number>> = { pug: 120, tilt: 140, fox: 90, fish: 60, player: 0 };
+const BUBBLE_Y: Readonly<Record<SeatId, number>> = { pug: 1.7, tilt: 2.4, fox: 2.2, fish: 1.75, player: 1.6 };
+/**
+ * The little caption that floats beside the Tilt Monster's head when his meter moves ("+8%  beaten by You"): its height, and how far
+ * it sits sideways (metres along the ring, towards the player's side so it is in view from the player's chair). His speech bubble
+ * is above his tilt bar (the bar is drawn by TiltCharacter), the caption is next to the bar.
+ */
+const TILT_CAPTION_Y = 1.95;
+const TILT_CAPTION_SIDE = 0.8;
 
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -59,10 +67,11 @@ interface SeatSpots {
   bet: Spot;
 }
 const SPOTS: Readonly<Record<SeatId, SeatSpots>> = {
-  // chosen so each character can reach them (the fish is small, the whale's cash sits to his left)
+  // chosen so each character can reach them (the fish is small)
   // (far enough out that the whole forearm, not just the hand, is already past the rail when it reaches them)
   pug: { stack: { lx: -0.22, d: 0.76 }, bet: { lx: -0.16, d: 0.9 } },
-  whale: { stack: { lx: -0.34, d: 0.8 }, bet: { lx: -0.26, d: 0.96 } },
+  // a big brute with long arms; his working hand is at -x and his pistol lies at x = +0.05, z = 0.95, so his chips stay on the right
+  tilt: { stack: { lx: -0.34, d: 0.8 }, bet: { lx: -0.22, d: 0.98 } },
   fox: { stack: { lx: -0.2, d: 0.88 }, bet: { lx: -0.16, d: 1.04 } },
   fish: { stack: { lx: -0.1, d: 0.74 }, bet: { lx: -0.08, d: 0.84 } },
   // the player's own chips sit just beyond the rail where the camera can see them
@@ -75,13 +84,13 @@ const EDGE = 0.44;
 const RAIL_IN = 0.65;
 const RAIL_Y = 0.99;
 const HOVER = 0.045;
-const WRIST_BACK: Readonly<Record<SeatId, number>> = { pug: 0.06, whale: 0.2, fox: 0.06, fish: 0.26, player: 0 };
+const WRIST_BACK: Readonly<Record<SeatId, number>> = { pug: 0.06, tilt: 0.1, fox: 0.06, fish: 0.26, player: 0 };
 /** Seats whose authored resting arm lies inside the rail: resting hand (character-local x, world y, d) set by IK. */
-const IK_REST: Partial<Record<SeatId, [number, number, number]>> = { pug: [-0.2, 1.0, 0.5], fox: [-0.2, 1.0, 0.5] };
+const IK_REST: Partial<Record<SeatId, [number, number, number]>> = { pug: [-0.2, 1.0, 0.5], fox: [-0.2, 1.0, 0.5], tilt: [-0.2, 1.0, 0.5] };
 /** Seconds of each part of a bet: reach, grab, push forward, let go, return. */
 const REACH = { reach: 0.55, grab: 0.25, push: 0.55, rel: 0.15, back: 0.6 };
-/** How far each character bends forward to reach (the whale is round and leans least). */
-const BEND_SCALE: Readonly<Record<SeatId, number>> = { pug: 1, whale: 0.6, fox: 1, fish: 1, player: 0 };
+/** How far each character bends forward to reach (the tilt monster is a bulky brute with long arms and leans a little less). */
+const BEND_SCALE: Readonly<Record<SeatId, number>> = { pug: 1, tilt: 0.7, fox: 1, fish: 1, player: 0 };
 const NO_ARM = { reach: 0.04, grab: 0.1, push: 0.45, rel: 0.05, back: 0 };
 
 interface Frame {
@@ -313,6 +322,18 @@ class CardSlot {
   }
 }
 
+interface BubbleTheme {
+  fill: string;
+  stroke: string;
+  ink: string;
+  /** metres the bubble floats up over its lifetime */
+  rise: number;
+}
+const BUBBLE_PLAIN: BubbleTheme = { fill: 'rgba(250,246,236,0.97)', stroke: '#d2a94f', ink: '#1b0a0d', rise: 0 };
+/** The Tilt Monster's meter captions: dark red, like his bar. */
+const BUBBLE_TILT_UP: BubbleTheme = { fill: 'rgba(52,10,14,0.96)', stroke: '#ff6a3d', ink: '#ffe3cf', rise: 0.14 };
+const BUBBLE_TILT_DOWN: BubbleTheme = { fill: 'rgba(14,40,30,0.96)', stroke: '#6fcf97', ink: '#dcf5e5', rise: 0.14 };
+
 /** A speech bubble sprite whose canvas is repainted whenever new text is shown. */
 class Bubble {
   readonly sprite: THREE.Sprite;
@@ -321,6 +342,9 @@ class Bubble {
   private readonly tex: THREE.CanvasTexture;
   private readonly mat: THREE.SpriteMaterial;
   private life = 0;
+  private total = 1;
+  private rise = 0;
+  private baseY = 0;
 
   constructor(private readonly w: number, private readonly h: number) {
     [this.canvas, this.g] = makeCanvas(w, h);
@@ -334,7 +358,13 @@ class Bubble {
     this.sprite.visible = false;
   }
 
-  show(text: string, seconds: number): void {
+  /** Where the bubble sits when it has not floated up yet. */
+  setBase(y: number): void {
+    this.baseY = y;
+    this.sprite.position.y = y;
+  }
+
+  show(text: string, seconds: number, theme: BubbleTheme = BUBBLE_PLAIN): void {
     const { g, w, h } = this;
     g.clearRect(0, 0, w, h);
     const fs = text.length > 26 ? 30 : 38;
@@ -361,24 +391,27 @@ class Bubble {
     const bx = (w - bw) / 2;
     const by = h - 22 - bh;
     roundedRect(g, bx, by, bw, bh, 18);
-    g.fillStyle = 'rgba(250,246,236,0.97)';
+    g.fillStyle = theme.fill;
     g.fill();
     g.lineWidth = 4;
-    g.strokeStyle = '#d2a94f';
+    g.strokeStyle = theme.stroke;
     g.stroke();
     g.beginPath();
     g.moveTo(w / 2 - 12, by + bh - 1);
     g.lineTo(w / 2, h - 3);
     g.lineTo(w / 2 + 12, by + bh - 1);
     g.closePath();
-    g.fillStyle = 'rgba(250,246,236,0.97)';
+    g.fillStyle = theme.fill;
     g.fill();
-    g.fillStyle = '#1b0a0d';
+    g.fillStyle = theme.ink;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     shown.forEach((line, i) => g.fillText(line, w / 2, by + 12 + lh * (i + 0.5)));
     this.tex.needsUpdate = true;
     this.life = seconds;
+    this.total = Math.max(0.01, seconds);
+    this.rise = theme.rise;
+    if (theme.rise > 0) this.sprite.position.y = this.baseY;
     this.mat.opacity = 1;
     this.sprite.visible = true;
   }
@@ -396,6 +429,7 @@ class Bubble {
       return;
     }
     this.mat.opacity = Math.min(1, this.life / 0.3);
+    if (this.rise > 0) this.sprite.position.y = this.baseY + this.rise * (1 - this.life / this.total);
   }
 
   dispose(): void {
@@ -442,23 +476,32 @@ export class PokerTableView {
   private readonly stackPile = {} as Record<SeatId, ChipPile>;
   private readonly betPile = {} as Record<SeatId, ChipPile>;
   private readonly potPile: ChipPile;
+  /** The small caption that floats over the Tilt Monster's head when his meter moves. */
+  private readonly tiltBubble: Bubble;
   private readonly carry = {} as Record<SeatId, ChipCarry>;
   private readonly frame = {} as Record<SeatId, Frame>;
   private readonly arms: Partial<Record<SeatId, ArmRig>> = {};
   private readonly shoulder0: Partial<Record<SeatId, THREE.Vector3>> = {};
-  private readonly spotSide: Record<SeatId, number> = { pug: 1, whale: 1, fox: 1, fish: 1, player: 1 };
+  private readonly spotSide: Record<SeatId, number> = { pug: 1, tilt: 1, fox: 1, fish: 1, player: 1 };
   private readonly gestures = new Map<SeatId, Gesture>();
+  /** Seats whose arm somebody else is driving right now (the Tilt Monster while he shoots): their gestures are paused. */
+  private readonly armBusy: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  /** Shot dead: no cards, no chips in play, no bubbles, never reaches for chips again until the table is reset. */
+  private readonly dead: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  /** Seconds since the shot event for the victim (-1 = nobody). The leftovers on the table vanish when the death is over. */
+  private readonly deathClock: Record<SeatId, number> = { pug: -1, tilt: -1, fox: -1, fish: -1, player: -1 };
+  private tilt = 0;
   private readonly flights: Flight[] = [];
   private readonly flightCarries: ChipCarry[] = [];
 
   // what the snapshot says ...
-  private readonly tStack: Record<SeatId, number> = { pug: 0, whale: 0, fox: 0, fish: 0, player: 0 };
-  private readonly tBet: Record<SeatId, number> = { pug: 0, whale: 0, fox: 0, fish: 0, player: 0 };
+  private readonly tStack: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, fish: 0, player: 0 };
+  private readonly tBet: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, fish: 0, player: 0 };
   private tPot = 0;
   // ... and what is drawn while a hand is still moving chips about
-  private readonly hStack: Record<SeatId, number | null> = { pug: null, whale: null, fox: null, fish: null, player: null };
-  private readonly hBet: Record<SeatId, number | null> = { pug: null, whale: null, fox: null, fish: null, player: null };
-  private readonly stackPending: Record<SeatId, number> = { pug: 0, whale: 0, fox: 0, fish: 0, player: 0 };
+  private readonly hStack: Record<SeatId, number | null> = { pug: null, tilt: null, fox: null, fish: null, player: null };
+  private readonly hBet: Record<SeatId, number | null> = { pug: null, tilt: null, fox: null, fish: null, player: null };
+  private readonly stackPending: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, fish: 0, player: 0 };
   private potAdjust = 0;
   private settle: { winners: Array<{ seat: SeatId; won: number }>; uncontested: boolean } | null = null;
   private readonly tmpA = new THREE.Vector3();
@@ -664,6 +707,19 @@ export class PokerTableView {
       this.root.add(dots);
       this.think[seat] = dots;
     }
+    {
+      const l = this.layout.tilt;
+      const th = -Math.PI / 2 + ((SEAT_CHAIR.tilt + 1) * Math.PI * 2) / 10;
+      this.tiltBubble = new Bubble(380, 130);
+      this.tiltBubble.sprite.position.set(
+        l.chairX * 0.92 - Math.sin(th) * TILT_CAPTION_SIDE,
+        TILT_CAPTION_Y,
+        l.chairZ * 0.92 + Math.cos(th) * TILT_CAPTION_SIDE,
+      );
+      this.tiltBubble.setBase(TILT_CAPTION_Y);
+      this.root.add(this.tiltBubble.sprite);
+      this.toDispose.push(this.tiltBubble);
+    }
     this.dealerBubble = new Bubble(560, 180);
     // beside the dealer's shoulder so the HUD panel at the top of the screen does not cover it
     this.dealerBubble.sprite.position.set(0.95, 1.8, -(B + 0.45));
@@ -701,8 +757,90 @@ export class PokerTableView {
 
     for (const seat of SEAT_ORDER) this.bubbles[seat].update(dt);
     this.dealerBubble.update(dt);
+    this.tiltBubble.update(dt);
     if (this.gestures.size > 0) this.stepGestures(dt);
     if (this.flights.length > 0) this.stepFlights(dt);
+    this.stepDead(dt);
+  }
+
+  /** The Tilt Monster's anger 0..1 as of the latest snapshot / tilt event. */
+  get tiltLevel(): number {
+    return this.tilt;
+  }
+
+  /** Somebody else (the Tilt Monster's shot) takes over / gives back a seat's arm. While busy its chip gestures are paused. */
+  setArmBusy(seat: SeatId, busy: boolean): void {
+    this.armBusy[seat] = busy;
+  }
+
+  /** The Tilt Monster's meter moved: floating caption over his head, e.g. "+8%  beaten by You". */
+  onTilt(level: number, delta: number, _cause: SeatId | null, reason: string): void {
+    this.tilt = clamp01(level);
+    const pct = Math.round(delta * 100);
+    if (this.idle || this.dead.tilt || Math.abs(pct) < 2) return;
+    const why = reason.length > 26 ? reason.slice(0, 25) + '...' : reason;
+    this.tiltBubble.show(`${pct > 0 ? '+' : '-'}${Math.abs(pct)}%${why ? '  ' + why : ''}`, 2.8, pct > 0 ? BUBBLE_TILT_UP : BUBBLE_TILT_DOWN);
+  }
+
+  /**
+   * The kill sequence begins (event `shot`): the victim will be dead. Chip gestures of the shooter and of the victim stop
+   * on the spot (their chips are put down), the victim loses speech bubble / thinking dots, and his leftovers on the
+   * table vanish when his death is over (KILL_TIMELINE.down).
+   */
+  onShot(shooter: SeatId, victim: SeatId): void {
+    this.cancelSeat(shooter);
+    this.cancelSeat(victim);
+    this.dead[victim] = true;
+    this.deathClock[victim] = 0;
+    this.think[victim].visible = false;
+    this.bubbles[victim].hide();
+    this.glow.visible = false;
+  }
+
+  /** Where the resting hand of a seat whose resting arm is posed by IK is (table space); false when its authored pose is the rest. */
+  restHand(seat: SeatId, out: THREE.Vector3): boolean {
+    if (!IK_REST[seat] || !this.arms[seat]) return false;
+    this.restPoint(seat, out);
+    return true;
+  }
+
+  /** Puts every arm back into its resting pose (after the dead were revived). */
+  poseAllRest(): void {
+    for (const seat of SEAT_ORDER) if (this.arms[seat]) this.poseRest(seat);
+  }
+
+  private cancelSeat(seat: SeatId): void {
+    this.finishChips(seat);
+    this.gestures.delete(seat);
+    this.poseRest(seat);
+  }
+
+  /** Cards and bet chips of a seat that was shot vanish (shrink away) once his death animation is over. */
+  private stepDead(dt: number): void {
+    const fadeStart = KILL_TIMELINE.down / 1000;
+    for (const seat of SEAT_ORDER) {
+      const c = this.deathClock[seat];
+      if (c < 0) continue;
+      this.deathClock[seat] = c + dt;
+      if (c + dt < fadeStart || c > fadeStart + 0.6) continue;
+      const f = clamp01(1 - (c + dt - fadeStart) / 0.45);
+      const slots = this.hole[seat];
+      for (let i = 0; i < 2; i++) {
+        const slot = slots[i];
+        if (!slot.shown) continue;
+        slot.group.scale.setScalar(SCALE_HOLE * f);
+        if (f <= 0.001) {
+          slot.shown = false;
+          slot.group.visible = false;
+        }
+      }
+      this.betPile[seat].group.scale.setScalar(Math.max(0.001, f));
+      this.stackPile[seat].group.scale.setScalar(Math.max(0.001, f));
+      if (f <= 0.001) {
+        this.hBet[seat] = 0;
+        this.betPile[seat].set(0);
+      }
+    }
   }
 
   /** Brings the 3D table in line with the game state. Safe to call after every snapshot. */
@@ -722,6 +860,16 @@ export class PokerTableView {
       this.handNumber = s.handNumber;
       this.clearCards();
       this.resetChipMotion();
+    }
+    this.tilt = clamp01(s.tilt ?? 0);
+    for (const st of s.seats) {
+      if (st.dead && !this.dead[st.seat]) {
+        // shot dead (the `shot` event normally comes first, but never rely on it): whatever he was doing stops
+        this.dead[st.seat] = true;
+        this.cancelSeat(st.seat);
+        this.think[st.seat].visible = false;
+        this.bubbles[st.seat].hide();
+      }
     }
 
     this.syncBoard(s.board, 0);
@@ -758,7 +906,7 @@ export class PokerTableView {
       if (!st) continue;
       order += this.syncHole(seat, st, order);
 
-      const thinking = st.thinking && !st.folded;
+      const thinking = st.thinking && !st.folded && !st.dead;
       const dots = this.think[seat];
       if (thinking && !dots.visible) {
         this.bubbles[seat].hide();
@@ -771,7 +919,7 @@ export class PokerTableView {
     this.btnX = bl.buttonX;
     this.btnZ = bl.buttonZ;
 
-    if (s.toAct) {
+    if (s.toAct && !this.dead[s.toAct]) {
       const gl = this.layout[s.toAct];
       this.glow.position.x = gl.glowX;
       this.glow.position.z = gl.glowZ;
@@ -789,6 +937,7 @@ export class PokerTableView {
 
   /** A seat acted: show the caption over that character. */
   onAction(seat: SeatId, record: ActionRecord, text: string): void {
+    if (this.dead[seat]) return;
     this.think[seat].visible = false;
     this.bubbles[seat].show(text, 2.5);
     if (this.idle) return;
@@ -807,7 +956,7 @@ export class PokerTableView {
     for (const sd of showdown) this.revealSeat(sd.seat, sd.hole);
     this.glow.visible = false;
     for (const w of winners) {
-      if (w.seat === 'player' || w.won <= 0) continue;
+      if (w.seat === 'player' || w.won <= 0 || this.dead[w.seat]) continue;
       let text = `Wins ${w.won}`;
       for (const sd of showdown) if (sd.seat === w.seat) text = `${sd.handName}! Wins ${w.won}`;
       this.think[w.seat].visible = false;
@@ -957,6 +1106,7 @@ export class PokerTableView {
   private syncHole(seat: SeatId, st: SeatState, order: number): number {
     const slots = this.hole[seat];
     const l = this.layout[seat];
+    if (st.dead) return 0; // a dead seat is dealt nothing (what lies there vanishes when the death is over)
     const present = !st.folded && (st.inHand || st.hole !== null);
     if (!present) {
       if (st.folded && slots[0].shown && !slots[0].hideWhenDone && this.gestures.get(seat)?.kind !== 'fold') this.muck(seat);
@@ -1065,7 +1215,7 @@ export class PokerTableView {
   /** Puts a character's arm in its resting pose. */
   private poseRest(seat: SeatId): void {
     const rig = this.arms[seat];
-    if (!rig) return;
+    if (!rig || this.armBusy[seat]) return;
     this.leanCur[seat] = 0;
     if (this.gripCur[seat]) {
       this.gripCur[seat] = 0;
@@ -1250,6 +1400,8 @@ export class PokerTableView {
       this.hBet[seat] = null;
       this.stackPending[seat] = 0;
       this.carry[seat].set(0);
+      this.stackPile[seat].group.scale.setScalar(1);
+      this.betPile[seat].group.scale.setScalar(1);
     }
     this.potAdjust = 0;
     this.settle = null;
@@ -1263,6 +1415,7 @@ export class PokerTableView {
 
   private stepGestures(dt: number): void {
     for (const g of this.gestures.values()) {
+      if (this.armBusy[g.seat] || this.dead[g.seat]) continue; // the arm belongs to the shot (or the dead): wait
       if (this.stepGesture(g, dt)) {
         this.gestures.delete(g.seat);
         this.poseRest(g.seat);
@@ -1422,8 +1575,12 @@ export class PokerTableView {
     this.clearCards();
     this.resetChipMotion();
     this.tPot = 0;
+    this.tilt = 0;
+    this.tiltBubble.hide();
     for (const seat of SEAT_ORDER) {
       const l = this.layout[seat];
+      this.dead[seat] = false;
+      this.deathClock[seat] = -1;
       this.tStack[seat] = IDLE_STACK[seat];
       this.tBet[seat] = 0;
       this.think[seat].visible = false;

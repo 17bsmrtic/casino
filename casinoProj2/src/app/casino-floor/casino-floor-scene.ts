@@ -3,10 +3,24 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createDealer, createStaticArm, createTableShell } from '../shared/casino-look';
 import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
 import { PokerTableView } from './poker-table-view';
+import { DeathSystem } from './poker/poker-death';
+import { TiltCharacter } from './poker/tilt-character';
 import { VipLounge } from './vip-lounge/vip-lounge';
 import { createArmRig } from './poker/poker-arms';
 import { createPokerGame } from './poker/poker-factory';
-import { IPokerGame, MAX_BUY_IN, MIN_BUY_IN, PlayerAction, PokerEvents } from './poker/poker-types';
+import {
+  IPokerGame,
+  KILL_MS,
+  KILL_TIMELINE,
+  MAX_BUY_IN,
+  MIN_BUY_IN,
+  PlayerAction,
+  PokerEvents,
+  PokerSnapshot,
+  SEAT_CHAIR,
+  SeatId,
+  TILT_SEAT,
+} from './poker/poker-types';
 
 /* -------------------------------------------------------------------------- */
 /*  Public API                                                                */
@@ -21,6 +35,11 @@ export interface FloorCallbacks {
   onTouch?(): void;
   /** Poker table events for the HUD (every callback arrives from the render loop, outside Angular's zone). */
   poker?: PokerUiCallbacks;
+  /**
+   * The red "you are being shot" vignette strength 0..1 (see CasinoFloorScene.deathFx). Called from the render loop when the
+   * value changes noticeably (steps of about 0.02), and with 0 when it ends. Also readable at any time with scene.deathFx().
+   */
+  onDeathFx?(strength: number): void;
 }
 
 /** The game's own events, plus the moment the player sits down at or leaves the poker table. */
@@ -54,6 +73,12 @@ const POKER_EYE_Y = 1.25;
 const POKER_EYE_BACK = 0.07;
 /** Where the player lands when standing up: behind the chair, facing the table. */
 const POKER_STAND_BACK = 1.3;
+
+/** The poker table (table-local units), same numbers buildPokerRoom uses. */
+const PK_A = 1.9;
+const PK_B = 1.0;
+/** Height of the chest the pistol aims at, seated, per character (table-local y). */
+const CHEST_Y: Readonly<Record<SeatId, number>> = { pug: 1.0, tilt: 1.15, player: 1.15, fox: 1.12, fish: 1.0 };
 
 const UPPER_ARM = 0.34;
 const FORE_ARM = 0.36;
@@ -182,6 +207,19 @@ export class CasinoFloorScene {
   private seated = false;
   private game: IPokerGame | null = null;
   private gameToken = 0;
+  private pokerTable?: THREE.Group;
+  /** The nine chair groups of the poker table (index = physical chair), so a chair can tip over. */
+  private readonly pokerChairs: THREE.Group[] = [];
+  private readonly deaths = new DeathSystem();
+  private tilt?: TiltCharacter;
+  /** The kill sequence that is playing (scene clock, ms since the `shot` event). */
+  private kill: { shooter: SeatId; victim: SeatId; t: number; reacted: boolean; fired: boolean } | null = null;
+  /** The human is the victim: the camera falls, look input is off until respawnPlayer(). */
+  private humanDying = false;
+  private deathFxLast = 0;
+  private deathFadeLast = 0;
+  private readonly tiltAim = new THREE.Vector3();
+  private readonly shotTarget = new THREE.Vector3();
   /** game.sitDown() has been called, so there are chips at the table to cash out. */
   private satDown = false;
 
@@ -222,14 +260,13 @@ export class CasinoFloorScene {
   private pugHead?: THREE.Group;
   private glbHead?: THREE.Object3D;
   private foxHead?: THREE.Object3D;
-  private whaleHead?: THREE.Object3D;
   private fishScene?: THREE.Object3D;
   private fishHead?: THREE.Object3D;
   private fishHeadZ = 0;
-  private whaleHeadY = 0;
   private foxHeadY = 0;
+  private pugSmoke = true;
   private ember?: THREE.Mesh;
-  private puffs: Array<{ s: THREE.Sprite; base: THREE.Vector3; rate: number; phase: number; rise: number; drift: number; size: number; max: number }> = [];
+  private puffs: Array<{ s: THREE.Sprite; base: THREE.Vector3; rate: number; phase: number; rise: number; drift: number; size: number; max: number; smoke: boolean }> = [];
   private guardTorso?: THREE.Mesh;
 
   constructor(
@@ -411,7 +448,7 @@ export class CasinoFloorScene {
 
   /** Leaves the chair: the camera walks back behind it. Returns the chips to credit to the wallet. */
   pokerStandUp(): number {
-    if (!this.seated) return 0;
+    if (!this.seated || this.humanDying) return 0;
     const chips = this.releaseGame();
     this.seated = false;
     this.keys.clear();
@@ -475,7 +512,9 @@ export class CasinoFloorScene {
     const events: PokerEvents = {
       snapshot: (s) => {
         if (!live()) return;
-        this.pokerView?.applySnapshot(s);
+        this.tilt?.setTilt(s.tilt, this.tiltTargetWorld(s));
+        // while the human is being shot the table stays as it is (the game is already 'away')
+        if (!(this.humanDying && (s.phase === 'away' || s.phase === 'buyin'))) this.pokerView?.applySnapshot(s);
         ui?.snapshot(s);
       },
       action: (seat, record, text) => {
@@ -506,7 +545,26 @@ export class CasinoFloorScene {
         if (!live()) return;
         ui?.busted();
       },
+      tilt: (level, delta, cause, reason) => {
+        if (!live()) return;
+        this.pokerView?.onTilt(level, delta, cause, reason);
+        ui?.tilt(level, delta, cause, reason);
+      },
+      shot: (shooter, victim, durationMs) => {
+        if (!live()) return;
+        this.beginKill(shooter, victim);
+        ui?.shot(shooter, victim, durationMs);
+      },
+      playerKilled: () => {
+        if (!live()) return;
+        ui?.playerKilled();
+      },
     };
+    // everybody (dead or not) starts the session alive on their chair
+    this.endKill();
+    this.deaths.reviveAll();
+    this.pokerView?.poseAllRest();
+    this.tilt?.reset();
     this.game = createPokerGame(events);
   }
 
@@ -525,8 +583,165 @@ export class CasinoFloorScene {
       game.dispose();
     }
     this.satDown = false;
+    this.endKill();
     this.pokerView?.reset();
+    this.deaths.reviveAll();
+    this.pokerView?.poseAllRest();
+    this.tilt?.reset();
     return Math.max(0, Math.floor(chips));
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /*  The Tilt Monster's shot, and the deaths                               */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * The human has been shot (event `playerKilled`, fired KILL_MS after `shot`): puts the player back at the casino entrance
+   * with a clean view, the game closed, every character alive on their chair again, the table idle. Safe to call at any time
+   * (also when the player is not dead or not even at the table). The HUD gets `seated(false)` if the player was in the chair.
+   */
+  respawnPlayer(): void {
+    const wasSeated = this.seated;
+    this.endKill();
+    this.releaseGame();
+    this.seated = false;
+    this.satDown = false;
+    this.sit = null;
+    this.keys.clear();
+    this.touchMove.set(0, 0);
+    this.touches.clear();
+    this.dragging = false;
+    this.pos.copy(START_POS);
+    this.yaw = 0;
+    this.pitch = -0.04;
+    this.bobPhase = 0;
+    this.floorY = 0;
+    this.camera.position.copy(this.pos);
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    this.target = null;
+    this.prompt = null;
+    this.cb.onPrompt(null);
+    this.setDeathFx(0, 0);
+    if (wasSeated) this.cb.poker?.seated(false);
+  }
+
+  /** Strength 0..1 of the red vignette the HUD should show (the gun is on you, then the bullet hits). 0 normally. */
+  deathFx(): number {
+    return this.deathFxLast;
+  }
+
+  /** Fade to black 0..1 of the death (the scene itself already darkens the picture; for a "YOU DIED" caption). */
+  deathFade(): number {
+    return this.deathFadeLast;
+  }
+
+  /** The kill sequence starts now. */
+  private beginKill(shooter: SeatId, victim: SeatId): void {
+    this.kill = { shooter, victim, t: 0, reacted: false, fired: false };
+    this.pokerView?.onShot(shooter, victim);
+    if (victim === 'player') this.humanDying = true;
+    const tilt = this.tilt;
+    if (tilt && tilt.ready && shooter === TILT_SEAT) {
+      if ('onFire' in tilt) tilt.onFire = () => this.fireVictim();
+      this.victimChest(victim, this.shotTarget);
+      tilt.startShot(this.shotTarget, victim === 'player');
+    }
+  }
+
+  /** Chest of a seated character in table-local coordinates (the camera for the human). */
+  private victimChest(seat: SeatId, out: THREE.Vector3): THREE.Vector3 {
+    if (seat === 'player') {
+      const t = this.pokerTable;
+      return out.set(this.camera.position.x - (t?.position.x ?? 0), this.camera.position.y, this.camera.position.z - (t?.position.z ?? 0));
+    }
+    const th = -Math.PI / 2 + ((SEAT_CHAIR[seat] + 1) * Math.PI * 2) / 10;
+    return out.set(Math.cos(th) * (PK_A + 0.62), CHEST_Y[seat], Math.sin(th) * (PK_B + 0.55));
+  }
+
+  /** Where the monster sits (table-local x, z): the victims look at him and fall away from him. */
+  private shooterXZ(out: { x: number; z: number }): void {
+    const th = -Math.PI / 2 + ((SEAT_CHAIR[TILT_SEAT] + 1) * Math.PI * 2) / 10;
+    out.x = Math.cos(th) * (PK_A + 0.62);
+    out.z = Math.sin(th) * (PK_B + 0.55);
+  }
+  private readonly shooterAt = { x: 0, z: 0 };
+
+  /** BANG: the victim is hit (called by the monster's gun, or by the scene's own clock a moment later). */
+  private fireVictim(): void {
+    const k = this.kill;
+    if (!k || k.fired) return;
+    k.fired = true;
+    if (!k.reacted) {
+      k.reacted = true;
+      this.shooterXZ(this.shooterAt);
+      this.deaths.aim(k.victim, this.shooterAt.x, this.shooterAt.z);
+    }
+    this.deaths.fire(k.victim);
+  }
+
+  /** Per frame, on the scene's own clock: reaction when the gun comes up, the hit when it fires. */
+  private stepKill(dt: number): void {
+    const tilt = this.tilt;
+    if (tilt) {
+      this.pokerView?.setArmBusy('tilt', tilt.shooting);
+      tilt.update(dt, this.time);
+    }
+    const k = this.kill;
+    if (k) {
+      k.t += dt * 1000;
+      if (!k.reacted && k.t >= KILL_TIMELINE.aim) {
+        k.reacted = true;
+        this.shooterXZ(this.shooterAt);
+        this.deaths.aim(k.victim, this.shooterAt.x, this.shooterAt.z);
+      }
+      // the monster's gun fires it; without a gun (no model) or a gun that never says so, our own clock does
+      const gunFires = !!tilt && tilt.ready && 'onFire' in tilt;
+      if (!k.fired && k.t >= KILL_TIMELINE.fire + (gunFires ? 400 : 0)) this.fireVictim();
+      if (k.t >= KILL_MS + 200) this.kill = null; // over: the body stays on the carpet
+    }
+    this.deaths.update(dt);
+  }
+
+  /** Ends a running kill sequence on the spot (the player stood up / respawned): everything resets in the callers. */
+  private endKill(): void {
+    this.kill = null;
+    this.humanDying = false;
+    if (this.tilt && 'onFire' in this.tilt) this.tilt.onFire = null;
+  }
+
+  /** The darkness and the vignette of the human's death, from the death system's clip. */
+  private stepDeathFx(): void {
+    const vig = this.deaths.vignette();
+    const fade = this.deaths.fadeOut();
+    this.setDeathFx(vig, fade);
+  }
+
+  private setDeathFx(vig: number, fade: number): void {
+    if (Math.abs(fade - this.deathFadeLast) > 0.002 || (fade === 0 && this.deathFadeLast !== 0)) {
+      this.deathFadeLast = fade;
+      const k = 1 - fade;
+      this.renderer.toneMappingExposure = fade <= 0 ? 1 : Math.max(0, k * k);
+    }
+    const q = Math.round(vig * 50) / 50;
+    if (q !== this.deathFxLast) {
+      this.deathFxLast = q;
+      this.cb.onDeathFx?.(q);
+    }
+  }
+
+  /** World position of the seat the Tilt Monster is currently angriest at, for his eyes (null = nobody / dead / himself). */
+  private tiltTargetWorld(s: PokerSnapshot): THREE.Vector3 | null {
+    const seat = s.tiltTarget;
+    const table = this.pokerTable;
+    if (!seat || seat === TILT_SEAT || !table) return null;
+    for (const st of s.seats) if (st.seat === seat && st.dead) return null;
+    this.victimChest(seat, this.tiltAim);
+    this.tiltAim.x += table.position.x;
+    this.tiltAim.z += table.position.z;
+    if (seat === 'player') {
+      this.tiltAim.set(this.pokerSeat.x, POKER_EYE_Y, this.pokerSeat.z + POKER_EYE_BACK);
+    }
+    return this.tiltAim;
   }
 
   /** The wallet changed: at VIP_CHIPS or more the bodyguard lets the player up to the VIP lounge. */
@@ -647,6 +862,7 @@ export class CasinoFloorScene {
     this.game?.dispose();
     this.game = null;
     this.pokerView?.dispose();
+    this.tilt?.dispose();
     this.vipLounge?.dispose();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) obj.geometry.dispose();
@@ -684,7 +900,7 @@ export class CasinoFloorScene {
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.locked || this.sit || this.seated) return;
+    if (!this.locked || this.sit || this.seated || this.humanDying) return;
     this.yaw -= e.movementX * 0.0022;
     this.pitch = clamp(this.pitch - e.movementY * 0.0022, -1.2, 1.2);
   };
@@ -712,7 +928,7 @@ export class CasinoFloorScene {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (this.sit) return;
+    if (this.sit || this.humanDying) return;
     if (e.pointerType === 'touch') {
       const t = this.touches.get(e.pointerId);
       if (!t) return;
@@ -754,7 +970,10 @@ export class CasinoFloorScene {
     if (this.paused) return;
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.time += dt;
+    this.stepKill(dt);
     this.stepPlayer(dt);
+    this.deaths.applyCamera(this.camera);
+    this.stepDeathFx();
     this.stepDealer(dt);
     this.stepProps();
     this.pokerView?.update(dt);
@@ -909,15 +1128,22 @@ export class CasinoFloorScene {
   }
 
   private stepProps(): void {
-    if (this.pugHead) {
+    // the idle animations stop for a character who is being shot (the death animation owns his head)
+    const pugBusy = this.deaths.busy('pug');
+    const foxBusy = this.deaths.busy('fox');
+    const fishBusy = this.deaths.busy('fish');
+    if (this.pugHead && !pugBusy) {
       this.pugHead.rotation.z = Math.sin(this.time * 0.4) * 0.04;
       this.pugHead.rotation.x = 0.1 + Math.sin(this.time * 0.9) * 0.015;
     }
-    if (this.glbHead) this.glbHead.rotation.z = Math.sin(this.time * 0.4) * 0.04;
-    if (this.fishScene) this.fishScene.position.x = Math.sin(this.time * 38) * 0.0018;
-    if (this.fishHead) this.fishHead.rotation.z = this.fishHeadZ + Math.sin(this.time * 31) * 0.012;
-    if (this.whaleHead) this.whaleHead.position.y = this.whaleHeadY + Math.sin(this.time * 11) * 0.004 * (0.6 + 0.4 * Math.sin(this.time * 1.7));
-    if (this.foxHead) this.foxHead.position.y = this.foxHeadY + Math.sin(this.time * 1.1) * 0.004;
+    if (this.glbHead && !pugBusy) this.glbHead.rotation.z = Math.sin(this.time * 0.4) * 0.04;
+    if (this.fishScene) this.fishScene.position.x = fishBusy ? 0 : Math.sin(this.time * 38) * 0.0018;
+    if (this.fishHead && !fishBusy) this.fishHead.rotation.z = this.fishHeadZ + Math.sin(this.time * 31) * 0.012;
+    if (this.foxHead && !foxBusy) this.foxHead.position.y = this.foxHeadY + Math.sin(this.time * 1.1) * 0.004;
+    if (this.pugSmoke !== !pugBusy) {
+      this.pugSmoke = !pugBusy;
+      for (const p of this.puffs) if (p.smoke) p.s.visible = this.pugSmoke;
+    }
     if (this.ember) {
       const glow = 0.8 + 0.2 * Math.sin(this.time * 2.2);
       this.ember.scale.setScalar(glow);
@@ -2211,6 +2437,7 @@ export class CasinoFloorScene {
       chair.position.set(sx * (A + 0.62), 0, sz * (B + 0.55));
       chair.rotation.y = Math.atan2(-sx, -sz);
       table.add(chair);
+      this.pokerChairs[i] = chair;
       this.add(new THREE.CylinderGeometry(0.22, 0.22, 0.09, 20), leather, chair).position.y = 0.5;
       this.add(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8), darkMetal, chair).position.y = 0.26;
       this.add(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 16), darkMetal, chair).position.y = 0.015;
@@ -2236,13 +2463,18 @@ export class CasinoFloorScene {
       );
     }
 
+    this.pokerTable = table;
     this.buildPug(table, TOP, A, B);
     this.buildFox(table);
-    this.buildWhale(table);
     this.buildFish(table);
 
     // the live game: cards, chips, button, glow and speech bubbles (idle decoration until the player sits down)
     this.pokerView = new PokerTableView(table, { A, B, TOP }, this.renderer.capabilities.getMaxAnisotropy());
+    // the Tilt Monster in chair 1, left of the pug (no model = an empty chair; the game works without him visually)
+    this.buildTilt(table);
+    // death animations: the characters (registered by their build functions), their chairs, and the human's chair
+    this.deaths.setRestProvider((seat, out) => this.pokerView?.restHand(seat, out) ?? false);
+    this.deaths.registerPlayer(this.pokerChairs[SEAT_CHAIR.player], POKER_EYE_Y, POKER_EYE_BACK);
     // the player's chair (chair 4, theta = 90 degrees) in world coordinates
     this.pokerSeat = { x: cx, z: cz + (B + 0.55) };
 
@@ -2269,7 +2501,7 @@ export class CasinoFloorScene {
 
   /** An old, grumpy pug in a cardigan, smoking at the poker table with a cup of coffee. */
   /** Gives a loaded character a pair of reaching arms for betting (and hides the chips baked into the model). */
-  private rigArm(seat: 'pug' | 'fox' | 'whale' | 'fish', model: THREE.Object3D, table: THREE.Group): void {
+  private rigArm(seat: 'pug' | 'fox' | 'fish', model: THREE.Object3D, table: THREE.Group): void {
     model.traverse((o) => {
       if (/^(Q_Chips|W_Chips)/.test(o.name)) o.visible = false; // the real chips are drawn by the poker table view
     });
@@ -2292,6 +2524,31 @@ export class CasinoFloorScene {
       if (/^Q_Card/.test(o.name)) o.visible = false;
     });
     this.pokerView?.attachArm(seat, rig);
+    this.deaths.setRig(seat, rig);
+  }
+
+  /** The Tilt Monster (agent C2's character): a big angry brute with spiky ginger hair, a tilt bar over his head and a pistol on the table. */
+  private buildTilt(table: THREE.Group): void {
+    const th = -Math.PI / 2 + ((SEAT_CHAIR.tilt + 1) * Math.PI * 2) / 10;
+    const sx = Math.cos(th);
+    const sz = Math.sin(th);
+    const tilt = new TiltCharacter({
+      table,
+      position: new THREE.Vector3(sx * (PK_A + 0.62) + sx * 0.05, 0.545, sz * (PK_B + 0.55) + sz * 0.05),
+      yaw: Math.atan2(-sx, -sz),
+      own: (o) => this.own(o),
+      maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(),
+    });
+    this.tilt = tilt;
+    tilt
+      .load()
+      .then(() => {
+        if (this.disposed || !tilt.ready) return;
+        this.pokerView?.attachArm('tilt', tilt.arm);
+      })
+      .catch(() => {
+        /* no tilt model = no tilt seat visuals; the game still works */
+      });
   }
 
   /** The small, terrified fish, shaking at the table. */
@@ -2305,6 +2562,7 @@ export class CasinoFloorScene {
     fish.position.set(sx * (A + 0.62) + sx * 0.05, 0.545, sz * (B + 0.55) + sz * 0.05);
     fish.rotation.y = Math.atan2(-sx, -sz);
     table.add(fish);
+    this.deaths.register('fish', fish, this.pokerChairs[SEAT_CHAIR.fish]);
     new GLTFLoader().load(
       'assets/fish.glb',
       (gltf) => {
@@ -2313,6 +2571,7 @@ export class CasinoFloorScene {
           if (o.name === 'Q_Head') {
             this.fishHead = o;
             this.fishHeadZ = o.rotation.z;
+            this.deaths.setHead('fish', o);
           }
         });
         this.fishScene = gltf.scene;
@@ -2322,48 +2581,6 @@ export class CasinoFloorScene {
       undefined,
       () => {
         /* no fish if the model can't be loaded */
-      },
-    );
-  }
-
-  /** The rich, laughing whale with his piles of cash, made in Blender. */
-  private buildWhale(table: THREE.Group): void {
-    const A = 1.9;
-    const B = 1.0;
-    const th = -Math.PI / 2 + (4 * Math.PI) / 5;
-    const sx = Math.cos(th);
-    const sz = Math.sin(th);
-    const whale = new THREE.Group();
-    whale.position.set(sx * (A + 0.62) + sx * 0.05, 0.545, sz * (B + 0.55) + sz * 0.05);
-    whale.rotation.y = Math.atan2(-sx, -sz);
-    table.add(whale);
-    new GLTFLoader().load(
-      'assets/whale.glb',
-      (gltf) => {
-        gltf.scene.traverse((o) => {
-          if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
-          if (o.name === 'W_Head') {
-            this.whaleHead = o;
-            this.whaleHeadY = o.position.y;
-          }
-        });
-        whale.add(gltf.scene);
-        // his cash piles shrink and move over to his left, leaving the space in front of his right hand for chips
-        for (const name of ['W_Cash', 'W_Bands']) {
-          const cash = gltf.scene.getObjectByName(name);
-          if (cash) {
-            cash.scale.setScalar(0.6);
-            cash.position.set(0.35, 0.144, 0.34);
-            // fixed to the seat, not to his body, so it stays put when he leans in to bet
-            gltf.scene.updateWorldMatrix(true, true);
-            whale.attach(cash);
-          }
-        }
-        this.rigArm('whale', gltf.scene, table);
-      },
-      undefined,
-      () => {
-        /* no whale if the model can't be loaded */
       },
     );
   }
@@ -2379,6 +2596,7 @@ export class CasinoFloorScene {
     fox.position.set(sx * (A + 0.62) + sx * 0.05, 0.545, sz * (B + 0.55) + sz * 0.05);
     fox.rotation.y = Math.atan2(-sx, -sz);
     table.add(fox);
+    this.deaths.register('fox', fox, this.pokerChairs[SEAT_CHAIR.fox]);
     new GLTFLoader().load(
       'assets/fox.glb',
       (gltf) => {
@@ -2387,6 +2605,7 @@ export class CasinoFloorScene {
           if (o.name === 'F_Head') {
             this.foxHead = o;
             this.foxHeadY = o.position.y;
+            this.deaths.setHead('fox', o);
           }
         });
         fox.add(gltf.scene);
@@ -2419,6 +2638,12 @@ export class CasinoFloorScene {
     pug.position.set(sx * (A + 0.62) + sx * 0.05, SEAT_Y, sz * (B + 0.55) + sz * 0.05);
     pug.rotation.y = Math.atan2(-sx, -sz);
     table.add(pug);
+    this.deaths.register('pug', pug, this.pokerChairs[SEAT_CHAIR.pug]);
+    // the coffee cup (with its steam) belongs to the table, not to him: it must stay put when he falls off his chair
+    const props = new THREE.Group();
+    props.position.copy(pug.position);
+    props.rotation.y = pug.rotation.y;
+    table.add(props);
     const put = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x: number, y: number, z: number) => {
       const m = this.add(this.own(geo), mat, parent, false);
       m.position.set(x, y, z);
@@ -2455,6 +2680,7 @@ export class CasinoFloorScene {
     head.rotation.x = 0.1;
     pug.add(head);
     this.pugHead = head;
+    this.deaths.setHead('pug', head);
     const skull = put(sph(0.15), fur, head, 0, 0, 0);
     skull.scale.set(1.12, 0.98, 1.0);
     const muzzle = put(sph(0.075), muzzleMat, head, 0, -0.055, 0.12);
@@ -2540,7 +2766,10 @@ export class CasinoFloorScene {
         this.pugHead = undefined;
         gltf.scene.traverse((o) => {
           if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
-          if (o.name === 'Head') this.glbHead = o;
+          if (o.name === 'Head') {
+            this.glbHead = o;
+            this.deaths.setHead('pug', o);
+          }
         });
         pug.add(gltf.scene);
         this.rigArm('pug', gltf.scene, table);
@@ -2554,7 +2783,7 @@ export class CasinoFloorScene {
     // the cup of coffee, on a saucer in front of him
     const cupX = 0.15;
     const cupZ = 0.67;
-    put(new THREE.CylinderGeometry(0.075, 0.075, 0.008, 24), white, pug, cupX, tableY + 0.004, cupZ);
+    put(new THREE.CylinderGeometry(0.075, 0.075, 0.008, 24), white, props, cupX, tableY + 0.004, cupZ);
     const profile = [
       [0, 0],
       [0.04, 0],
@@ -2565,9 +2794,9 @@ export class CasinoFloorScene {
       [0, 0.012],
     ].map(([x, y]) => new THREE.Vector2(x, y));
     const mugMat = this.own(new THREE.MeshStandardMaterial({ color: '#f2efe6', roughness: 0.3, side: THREE.DoubleSide }));
-    put(new THREE.LatheGeometry(profile, 24), mugMat, pug, cupX, tableY + 0.008, cupZ);
-    put(new THREE.CircleGeometry(0.039, 20), this.own(new THREE.MeshStandardMaterial({ color: '#2a1408', roughness: 0.15 })), pug, cupX, tableY + 0.08, cupZ).rotation.x = -Math.PI / 2;
-    const handle = put(new THREE.TorusGeometry(0.024, 0.006, 8, 14, Math.PI), mugMat, pug, cupX + 0.046, tableY + 0.055, cupZ);
+    put(new THREE.LatheGeometry(profile, 24), mugMat, props, cupX, tableY + 0.008, cupZ);
+    put(new THREE.CircleGeometry(0.039, 20), this.own(new THREE.MeshStandardMaterial({ color: '#2a1408', roughness: 0.15 })), props, cupX, tableY + 0.08, cupZ).rotation.x = -Math.PI / 2;
+    const handle = put(new THREE.TorusGeometry(0.024, 0.006, 8, 14, Math.PI), mugMat, props, cupX + 0.046, tableY + 0.055, cupZ);
     handle.rotation.z = -Math.PI / 2;
 
     // drifting cigarette smoke and coffee steam
@@ -2580,16 +2809,16 @@ export class CasinoFloorScene {
     const puffTex = this.texture(pc);
     const emberBase = v3(0.08, 0.71, 0.39);
     const cupBase = v3(cupX, tableY + 0.1, cupZ);
-    const addPuff = (base: THREE.Vector3, color: string, n: number, rate: number, rise: number, drift: number, size: number, max: number) => {
+    const addPuff = (base: THREE.Vector3, color: string, n: number, rate: number, rise: number, drift: number, size: number, max: number, parent: THREE.Object3D, smoke: boolean) => {
       for (let i = 0; i < n; i++) {
         const mat = this.own(new THREE.SpriteMaterial({ map: puffTex, color, transparent: true, depthWrite: false, opacity: 0 }));
         const s = new THREE.Sprite(mat);
-        pug.add(s);
-        this.puffs.push({ s, base, rate, phase: i / n, rise, drift, size, max });
+        parent.add(s);
+        this.puffs.push({ s, base, rate, phase: i / n, rise, drift, size, max, smoke });
       }
     };
-    addPuff(emberBase, '#d8d8d8', 10, 0.18, 0.6, 0.18, 0.05, 0.45);
-    addPuff(cupBase, '#ffffff', 6, 0.35, 0.22, 0.03, 0.03, 0.4);
+    addPuff(emberBase, '#d8d8d8', 10, 0.18, 0.6, 0.18, 0.05, 0.45, pug, true);
+    addPuff(cupBase, '#ffffff', 6, 0.35, 0.22, 0.03, 0.03, 0.4, props, false);
   }
 
   private buildBlackjackTable(at: THREE.Vector3, rotY: number, hero: boolean): void {

@@ -6,6 +6,7 @@
  * The salon walls/floor/ceiling are built by someone else; this file never touches them.
  */
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LoungeBuilder, LoungeKit, SALON } from './lounge-types';
 
 const TAU = Math.PI * 2;
@@ -453,6 +454,12 @@ const SEAT0 = Math.PI * TS.B + TS.L; // arclength of the near-centre seat
 const seatS = (k: number): number => SEAT0 + (k * TS.P) / 8;
 const OCCUPIED: number[] = [1, 2, 3, 4, 5, 7]; // seats with players (0 = the inviting door-end seat, 6 = empty east end)
 const FELT_Y = 0.762;
+/** where each of the 8 chairs ended up (filled by buildChairs) */
+const CHAIR_POSE: { x: number; z: number; yaw: number }[] = [];
+/** the chair top (m above the floor) */
+const SEAT_TOP = 0.46;
+/** the seat the whale sits in */
+const WHALE_SEAT = 3;
 
 /* ------------------------------------------------------------------------------------------------ textures */
 function feltTexture(kit: LoungeKit): THREE.CanvasTexture {
@@ -1563,6 +1570,7 @@ function buildChairs(E: Env): void {
       z = TCZ + p.z;
       yaw = Math.atan2(-p.nx, -p.nz) + (R() - 0.5) * 0.16 + (k === 6 ? 0.32 : 0);
     }
+    CHAIR_POSE[k] = { x, z, yaw };
     const Mc = mat4([x, 0, z], [0, yaw, 0]);
     mats.push(Mc);
     cols.push(k === 0 || k === 4 ? EMERALD : OXBLOOD);
@@ -1573,6 +1581,52 @@ function buildChairs(E: Env): void {
   }
   instanced(kit, root, leatherGeo, m.chair, mats, cols);
   instanced(kit, root, goldGeo, m.gold, mats);
+}
+
+
+/* ------------------------------------------------------------------------------------------------ the whale */
+/** The rich, laughing whale from the main poker room has moved up here: he sits at the grand table (decorative for now). */
+function seatWhale(E: Env): void {
+  const { kit, root } = E;
+  const pose = CHAIR_POSE[WHALE_SEAT];
+  if (!pose) return;
+  const whale = new THREE.Group();
+  whale.position.set(pose.x + Math.sin(pose.yaw) * 0.05, SEAT_TOP + 0.005, pose.z + Math.cos(pose.yaw) * 0.05);
+  whale.rotation.y = pose.yaw;
+  whale.scale.setScalar(0.92);
+  root.add(whale);
+  new GLTFLoader().load(
+    'assets/whale.glb',
+    (gltf) => {
+      let head: THREE.Object3D | null = null;
+      let headY = 0;
+      gltf.scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          kit.own(mesh.geometry);
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mt of mats) kit.own(mt);
+        }
+        if (o.name === 'W_Head') {
+          head = o;
+          headY = o.position.y;
+        }
+        // the chips / cash baked into the model are replaced by the ones on the table
+        if (/^(W_Chips|W_Cash|W_Bands)/.test(o.name)) o.visible = false;
+      });
+      whale.add(gltf.scene);
+      const h = head as THREE.Object3D | null;
+      kit.onUpdate((_dt: number, t: number): void => {
+        if (h) h.position.y = headY + Math.sin(t * 11) * 0.004 * (0.6 + 0.4 * Math.sin(t * 1.7));
+      });
+    },
+    undefined,
+    () => {
+      /* no whale if the model can't be loaded */
+    },
+  );
 }
 
 /* ------------------------------------------------------------------------------------------------ the table dressed mid-game */
@@ -2299,6 +2353,7 @@ export const buildSalonFurnish: LoungeBuilder = (kit: LoungeKit): void => {
   buildFloorDressing(E);
   buildTable(E);
   buildChairs(E);
+  seatWhale(E);
   buildDressing(E);
   const chand = buildChandelier(E);
   buildCabinets(E);

@@ -14,7 +14,7 @@ import {
 } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { BlackjackService } from '../blackjack/blackjack.service';
+import { BlackjackService, START_BANKROLL } from '../blackjack/blackjack.service';
 import { Blackjack3dComponent } from '../blackjack-3d/blackjack-3d.component';
 import { FruitWheelComponent } from '../fruit-wheel/fruit-wheel.component';
 import { CasinoFloorScene } from './casino-floor-scene';
@@ -178,6 +178,13 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   });
 
   private scene?: CasinoFloorScene;
+  protected readonly seatName = SEAT_NAME;
+  protected readonly startChips = START_BANKROLL;
+  /** 0..1 red vignette while the Tilt Monster has the player in his sights. */
+  protected readonly deathFx = signal(0);
+  /** The black "You died" screen, until the player is back at the entrance. */
+  protected readonly deadScreen = signal(false);
+  private respawnTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     // the VIP lounge opens for players with enough chips
@@ -207,6 +214,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
               this.locked.set(locked);
               if (locked) this.showHelp.set(false);
             }),
+          onDeathFx: (v) => this.zone.run(() => this.deathFx.set(v)),
           poker: {
             seated: (on) => this.zone.run(() => this.onSeated(on)),
             snapshot: (s) => this.zone.run(() => this.onSnapshot(s)),
@@ -216,6 +224,10 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
             dealt: (_button, handNumber) => this.zone.run(() => this.pushLog('hand', '', `Hand #${handNumber}`)),
             handComplete: (winners, showdown) => this.zone.run(() => this.onHandComplete(winners, showdown)),
             busted: () => this.zone.run(() => this.onBusted()),
+            tilt: (_level, _delta, cause, reason) => this.zone.run(() => this.onTilt(cause, reason)),
+            shot: (_shooter, victim) =>
+              this.zone.run(() => this.pushLog('result', SEAT_NAME['tilt'], victim === 'player' ? 'shoots you!' : `shoots ${SEAT_NAME[victim]}`)),
+            playerKilled: () => this.zone.run(() => this.onPlayerKilled()),
           },
         });
         this.scene.setChips(this.wallet.bankroll());
@@ -233,6 +245,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     this.resizeObserver?.disconnect();
     if (this.showdownTimer) clearTimeout(this.showdownTimer);
+    if (this.respawnTimer) clearTimeout(this.respawnTimer);
     // leaving the page while at the poker table: the chips on the table go back to the wallet
     const chips = this.scene?.pokerCashOut() ?? 0;
     if (chips > 0) this.wallet.bankroll.update((b) => b + chips);
@@ -444,6 +457,25 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       const who = w.seat === 'player' ? 'You' : SEAT_NAME[w.seat];
       this.pushLog('result', who, `${w.seat === 'player' ? 'win' : 'wins'} ${w.won}${hand ? ` with ${hand}` : ''}`);
     }
+  }
+
+  private onTilt(cause: SeatId | null, reason: string): void {
+    if (cause && reason) this.pushLog('action', SEAT_NAME['tilt'], `tilts: ${reason}`);
+  }
+
+  /** The Tilt Monster shot the player: black screen, then back to the entrance with the starting chips. */
+  private onPlayerKilled(): void {
+    this.deadScreen.set(true);
+    if (this.respawnTimer) clearTimeout(this.respawnTimer);
+    this.respawnTimer = setTimeout(() => {
+      this.respawnTimer = null;
+      this.zone.run(() => {
+        this.wallet.bankroll.set(START_BANKROLL);
+        this.zone.runOutsideAngular(() => this.scene?.respawnPlayer());
+        this.deathFx.set(0);
+        this.deadScreen.set(false);
+      });
+    }, 2800);
   }
 
   private onBusted(): void {

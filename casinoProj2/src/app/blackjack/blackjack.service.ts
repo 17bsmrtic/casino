@@ -11,7 +11,7 @@ import {
 
 export const CHIPS = [10, 50, 100, 500] as const;
 
-const START_BANKROLL = 1000;
+export const START_BANKROLL = 1000;
 const DECKS = 6;
 const RESHUFFLE_BELOW = 52; // cards left in the shoe
 const DEALER_DELAY_MS = 650;

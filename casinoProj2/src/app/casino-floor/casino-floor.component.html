@@ -50,9 +50,22 @@
     <aside class="stacks" aria-label="Player stacks">
       <h3>Stacks</h3>
       @for (s of snap()?.seats ?? []; track s.seat) {
-        <div class="stack-row" [class.me]="s.seat === 'player'" [class.out]="s.folded || !s.inHand" [class.acting]="snap()?.toAct === s.seat">
+        <div class="stack-row" [class.me]="s.seat === 'player'" [class.out]="(s.folded || !s.inHand) && !s.dead" [class.dead]="s.dead" [class.acting]="snap()?.toAct === s.seat">
           <span class="nm">{{ s.seat === 'player' ? 'You' : s.name }}@if (s.isButton) { <i class="btn-dot" title="Dealer button">D</i> }</span>
-          <span class="amt">{{ s.stack }}@if (s.bet > 0) { <small>+{{ s.bet }}</small> }</span>
+          @if (s.dead) {
+            <span class="amt">DEAD</span>
+          } @else {
+            <span class="amt">{{ s.stack }}@if (s.bet > 0) { <small>+{{ s.bet }}</small> }</span>
+          }
+        </div>
+      }
+      @if (snap(); as sn) {
+        <div class="tilt" [class.hot]="sn.tilt > 0.85" aria-label="Tilt Monster anger">
+          <div class="tilt-top"><span>Tilt Monster</span><span>{{ sn.tilt * 100 | number: '1.0-0' }}%</span></div>
+          <div class="tilt-bar"><i [style.width.%]="sn.tilt * 100"></i></div>
+          @if (sn.tilt >= 0.5 && sn.tiltTarget) {
+            <p class="tilt-note">{{ sn.tilt >= 0.99 ? 'Aiming at' : 'Glaring at' }} {{ sn.tiltTarget === 'player' ? 'you' : seatName[sn.tiltTarget] }}</p>
+          }
         </div>
       }
     </aside>
@@ -77,26 +90,6 @@
         <span class="street">{{ streetLabel() }}</span>
       </p>
     </section>
-
-    @if (showdown().length > 0) {
-      <section class="showdown" aria-label="Hands shown at showdown">
-        <h3>Showdown</h3>
-        @for (row of showdown(); track row.seat) {
-          <div class="sd-row" [class.winner]="row.winner">
-            <span class="sd-name">{{ row.name }}</span>
-            <span class="sd-cards">
-              @for (c of row.cards; track $index) {
-                <span class="pcard mini" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></span>
-              }
-            </span>
-            <span class="sd-hand">{{ row.handName }}</span>
-            @if (row.won > 0) {
-              <span class="sd-won">+{{ row.won }}</span>
-            }
-          </div>
-        }
-      </section>
-    }
 
     <aside class="log" aria-label="Recent actions">
       <ul>
@@ -241,6 +234,15 @@
       </button>
     }
   </footer>
+
+  @if (deathFx() > 0 || deadScreen()) {
+    <div class="death" [class.over]="deadScreen()" [style.--fx]="deathFx()" aria-live="assertive">
+      @if (deadScreen()) {
+        <h2>You died</h2>
+        <p>The Tilt Monster lost it. Back to the entrance with {{ startChips | number }} chips.</p>
+      }
+    </div>
+  }
 
   @if (activeGame() === 'blackjack') {
     <div class="game-layer"><app-blackjack-3d [embedded]="true" (leave)="leaveGame()" /></div>

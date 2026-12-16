@@ -13,13 +13,38 @@ export const SUIT_CHARS = '♠♥♦♣';
 export const cardName = (c: Card): string => RANK_CHARS[rankOf(c)] + SUIT_CHARS[suitOf(c)];
 export const isRedSuit = (c: Card): boolean => suitOf(c) === 1 || suitOf(c) === 2;
 
-export type SeatId = 'pug' | 'whale' | 'player' | 'fox' | 'fish';
+/** The whale left for the VIP salon; the Tilt Monster took the chair left of the pug. */
+export type SeatId = 'pug' | 'tilt' | 'player' | 'fox' | 'fish';
 
-/** Clockwise action order around the table (ascending physical chair index 0, 3, 4, 5, 8). */
-export const SEAT_ORDER: readonly SeatId[] = ['pug', 'whale', 'player', 'fox', 'fish'];
+/** Clockwise action order around the table (ascending physical chair index 0, 1, 4, 5, 8). */
+export const SEAT_ORDER: readonly SeatId[] = ['pug', 'tilt', 'player', 'fox', 'fish'];
 /** Physical chair index (0..8) of each participant at the poker table. */
-export const SEAT_CHAIR: Readonly<Record<SeatId, number>> = { pug: 0, whale: 3, player: 4, fox: 5, fish: 8 };
-export const SEAT_NAME: Readonly<Record<SeatId, string>> = { pug: 'Old Pug', whale: 'The Whale', player: 'You', fox: 'The Fox', fish: 'Little Fish' };
+export const SEAT_CHAIR: Readonly<Record<SeatId, number>> = { pug: 0, tilt: 1, player: 4, fox: 5, fish: 8 };
+export const SEAT_NAME: Readonly<Record<SeatId, string>> = { pug: 'Old Pug', tilt: 'The Tilt Monster', player: 'You', fox: 'The Fox', fish: 'Little Fish' };
+
+/** The seat that owns the pistol and the tilt meter. */
+export const TILT_SEAT: SeatId = 'tilt';
+
+/**
+ * The kill sequence. When the tilt meter has overflowed and the hand is over, the game emits `shot(shooter, victim, KILL_MS)`
+ * and then does NOTHING for KILL_MS milliseconds (no timers, no new hand). The 3D scene plays the sequence in that time.
+ * All times are milliseconds after the `shot` event.
+ */
+export const KILL_MS = 8200;
+export const KILL_TIMELINE = {
+  /** the shooter's hand starts reaching for the pistol on the table */
+  grab: 0,
+  /** the pistol is in his hand and rising; the chair swivels / body turns towards the victim */
+  aim: 1300,
+  /** the gun is levelled at the victim (hold, a beat of silence); the victim reacts (fear) */
+  hold: 2500,
+  /** BANG: muzzle flash, recoil, the victim is hit and starts to die */
+  fire: 3500,
+  /** the victim is on the floor, dead and still */
+  down: 6200,
+  /** the shooter lowers the gun and puts it back on the table; calm-down */
+  holster: 6400,
+} as const;
 
 export const SMALL_BLIND = 1;
 export const BIG_BLIND = 2;
@@ -119,7 +144,7 @@ export interface PokerAI {
 /*  What the game tells the UI / 3D scene                                  */
 /* ---------------------------------------------------------------------- */
 
-export type Phase = 'away' | 'buyin' | 'dealing' | 'betting' | 'showdown' | 'between' | 'busted';
+export type Phase = 'away' | 'buyin' | 'dealing' | 'betting' | 'showdown' | 'between' | 'busted' | 'shooting';
 
 export interface SeatState {
   seat: SeatId;
@@ -139,6 +164,8 @@ export interface SeatState {
   thinking: boolean;
   /** Short caption of what this seat last did this hand, e.g. "Raise 12", "Fold", "Check". */
   lastAction: string;
+  /** Shot dead by the Tilt Monster. Dead seats never play again until the human stands up and sits down again. true from the moment the shot is fired (see `shot`). */
+  dead: boolean;
 }
 
 export interface PokerSnapshot {
@@ -157,6 +184,10 @@ export interface PokerSnapshot {
   toCall: number;
   /** Human-readable status line for the HUD. */
   message: string;
+  /** The Tilt Monster's anger, 0 (calm) .. 1 (the bar is full: somebody is about to die). */
+  tilt: number;
+  /** Who the Tilt Monster is currently angriest at (who last raised his bar), or null. */
+  tiltTarget: SeatId | null;
 }
 
 export interface ShowdownResult {
@@ -183,6 +214,12 @@ export interface PokerEvents {
   handComplete(winners: Array<{ seat: SeatId; won: number }>, showdown: ShowdownResult[]): void;
   /** The human ran out of chips and can rebuy or stand up. */
   busted(): void;
+  /** The Tilt Monster's bar changed. `level` is the new value 0..1, `delta` the change (negative = he calmed down), `cause` who/what moved it (null = time passing), `reason` a short caption, e.g. "Beaten by You". */
+  tilt(level: number, delta: number, cause: SeatId | null, reason: string): void;
+  /** The kill sequence starts now (see KILL_TIMELINE). The game is frozen for `durationMs` (= KILL_MS). The victim's snapshot seat is already `dead`. */
+  shot(shooter: SeatId, victim: SeatId, durationMs: number): void;
+  /** Emitted once, KILL_MS after `shot`, when the victim was the human. The human is no longer seated: phase is 'away', the stack is lost, standUp() returns 0. The UI sends the player back to the start with the starting chips. */
+  playerKilled(): void;
 }
 
 /* ---------------------------------------------------------------------- */

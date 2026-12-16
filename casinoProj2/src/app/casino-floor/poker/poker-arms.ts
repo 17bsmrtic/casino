@@ -17,7 +17,7 @@
  * Only standard three core API is used (SkinnedMesh, Skeleton, Bone, BufferAttribute, Matrix4, Vector3).
  */
 import * as THREE from 'three';
-import { ARM_DEFS, ArmSolver, bindPivot, boneCount, computeSkinWeights } from './poker-arms-math';
+import { ARM_DEFS, ArmSolver, bindPivot, boneCount, computeSkinWeights, geom } from './poker-arms-math';
 import type { ArmDef, ArmSeat } from './poker-arms-math';
 
 export type { ArmSeat } from './poker-arms-math';
@@ -40,8 +40,22 @@ export interface ArmRig {
   getRestHand(out: THREE.Vector3): THREE.Vector3;
   /** Shoulder joint in `frame` space (with the current lean). */
   getShoulder(out: THREE.Vector3): THREE.Vector3;
-  /** 0 open flat .. 1 curled fingers (only the fox has finger meshes; ignored by the others). */
+  /** 0 open flat .. 1 curled fingers (only the fox and the tilt monster have finger meshes; ignored by the others). */
   setGrip(amount: number): void;
+  /** Takes over the hand orientation (tilt monster, to aim a pistol): from the next setPose the hand axis (wrist ->
+   *  fingertips) points along `dir` (a direction in `frame` space; copied, need not be normalised) and the palm side is
+   *  rolled `roll` radians from straight down about it (0 = palm down, +PI/2 = palm faces the character's +x side).
+   *  Pass null to return to the levelled hand. Allocation free. */
+  setHandAim(dir: THREE.Vector3 | null, roll: number): void;
+  /** The wrist bone: objects parented to it follow the hand exactly (rest pose = identity rotation, origin at the wrist joint). Null when the seat has no wrist bone. */
+  readonly handBone: THREE.Bone | null;
+  /** Rest pose constants in rigRoot (glTF scene) space, used to mount props in the hand: wrist joint, palm contact point and the
+   *  rest hand basis (a = wrist -> fingertips, n = palm side, c = a x n; unit vectors). */
+  readonly restWrist: Readonly<[number, number, number]>;
+  readonly restPalm: Readonly<[number, number, number]>;
+  readonly restHandBasis: Readonly<[[number, number, number], [number, number, number], [number, number, number]]>;
+  /** Current hand axis (wrist -> fingertips) in `frame` space. */
+  getHandAxis(out: THREE.Vector3): THREE.Vector3;
   /** Restores the original static meshes and removes bones / skinned meshes / the lean offset. */
   dispose(): void;
 
@@ -208,6 +222,10 @@ export function createArmRig(
 
   // --- runtime state ------------------------------------------------------------------------------
   let grip = 0;
+  let aimOn = false;
+  let aimRoll = 0;
+  const aimDir = new THREE.Vector3();
+  const aimInv = new THREE.Matrix4();
   let leanApplied = 0; // current bend (0..1)
   let disposed = false;
 
@@ -265,6 +283,22 @@ export function createArmRig(
     setPose(target, weight, lean) {
       if (disposed) return;
       applyLeanTo(Math.min(1, Math.max(0, lean)));
+      solver.aimActive = aimOn && weight > 1e-5;
+      if (solver.aimActive) {
+        // frame-space direction -> world -> rigRoot space (live matrices, so the lean and any sway are included)
+        frame.updateWorldMatrix(true, false);
+        rigRoot.updateWorldMatrix(true, false);
+        aimInv.copy(rigRoot.matrixWorld).invert();
+        _v1.copy(aimDir).transformDirection(frame.matrixWorld).transformDirection(aimInv);
+        solver.aim[0] = _v1.x;
+        solver.aim[1] = _v1.y;
+        solver.aim[2] = _v1.z;
+        _v1.set(0, -1, 0).transformDirection(aimInv); // the world's down in model space (the roll is measured from it)
+        solver.aimDown[0] = _v1.x;
+        solver.aimDown[1] = _v1.y;
+        solver.aimDown[2] = _v1.z;
+        solver.aimRoll = aimRoll;
+      }
       if (weight <= 1e-5) {
         solver.solve(0, 0, 0, 0, grip);
       } else {
@@ -285,6 +319,36 @@ export function createArmRig(
     getShoulder(out) {
       out.set(def.S[0], def.S[1], def.S[2]);
       return toFrame(out);
+    },
+    setHandAim(dir, roll) {
+      if (dir) {
+        aimOn = dir.lengthSq() > 1e-12;
+        if (aimOn) aimDir.copy(dir).normalize();
+      } else aimOn = false;
+      aimRoll = roll;
+    },
+    handBone: bones.length > 3 ? bones[3] : null,
+    restWrist: [def.W[0], def.W[1], def.W[2]],
+    restPalm: [def.P[0], def.P[1], def.P[2]],
+    restHandBasis: (() => {
+      const F = geom(def).F0; // row-major, columns = [a, n, c]
+      return [
+        [F[0], F[3], F[6]],
+        [F[1], F[4], F[7]],
+        [F[2], F[5], F[8]],
+      ] as [[number, number, number], [number, number, number], [number, number, number]];
+    })(),
+    getHandAxis(out) {
+      // bone 3 matrix rotates the rest hand frame; its first rest axis is a
+      const F = geom(def).F0;
+      const e = bones[3].matrix.elements; // rigRoot space
+      const ax = F[0], ay = F[3], az = F[6];
+      _v1.set(e[0] * ax + e[4] * ay + e[8] * az, e[1] * ax + e[5] * ay + e[9] * az, e[2] * ax + e[6] * ay + e[10] * az);
+      rigRoot.updateWorldMatrix(true, false);
+      frame.updateWorldMatrix(true, false);
+      _v1.transformDirection(rigRoot.matrixWorld);
+      aimInv.copy(frame.matrixWorld).invert();
+      return out.copy(_v1.transformDirection(aimInv));
     },
     setGrip(amount) {
       grip = Math.min(1, Math.max(0, amount));
