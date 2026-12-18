@@ -2703,6 +2703,7 @@ export class CasinoFloorScene {
         });
         fox.add(gltf.scene);
         this.rigArm('fox', gltf.scene, table);
+        this.deaths.setModel('fox', gltf.scene); // hinges his legs / free arm for a limp fall, hosts the blood stain
       },
       undefined,
       () => {

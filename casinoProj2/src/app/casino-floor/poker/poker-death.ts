@@ -65,6 +65,13 @@ const CHANNELS = [
   'fade', 'vig', // camera death only: fade to black, red vignette
   'spin', // bust-out: the chair and its rider swivel together about the chair's axis (rad)
   'sc', // bust-out: uniform scale of the rider (1 = normal, 0 = gone)
+  // limp limbs (only characters with hinged limbs, see SeatDeath.setLimbs; the fox):
+  'lg', // legs swing about the hip (rad): < 0 knees up towards the chest, > 0 legs stretch out / feet down
+  'lk', // the knees fall over to one side (rad, mirrored with `side`)
+  'ra', // the free arm swings about the shoulder (rad): > 0 from reaching forward to hanging down along the body
+  'rb', // the free arm swings out sideways (rad)
+  'la', // the IK arm goes limp: 0..1 weight of a target beside the hip on the carpet
+  'tl', // the tail twists about its own length (rad) so its curl lies flat on the carpet instead of sticking up
 ] as const;
 type Ch = (typeof CHANNELS)[number];
 const NCH = CHANNELS.length;
@@ -188,7 +195,11 @@ function pugClips(): { react: Clip; fall: Clip } {
   return { react, fall };
 }
 
-/** The Fox: arms up and leaning back, is knocked backwards, his chair tips over, he slides off it and lies on his back. */
+/**
+ * The Fox: arms up and leaning back, is hit in the chest (the bullet comes out of his back in a spray of blood), his
+ * chair tips over backwards with him, his legs kick up and his arms fly out; the chair back slaps the carpet, he slides
+ * off it sideways and goes limp: lying on his back, knees fallen over to one side, arms flopped beside him, head rolled away.
+ */
 function foxClips(): { react: Clip; fall: Clip } {
   const init = defaults();
   init[IDX.armw] = 1;
@@ -201,21 +212,25 @@ function foxClips(): { react: Clip; fall: Clip } {
   );
   const fall = buildClip(
     [
-      { t: 0.07, e: E_IMP, rx: -0.4, hx: -0.8, by: 0.012, bz: -0.03, arm: 0.7, trem: 0, look: 0.6 },
-      { t: 0.32, e: E_DEC, rx: -0.16, hx: -0.4, th: 0.08, bz: -0.01, by: 0, arm: 0.3, armw: 0.6, look: 0, cdz: -0.01 },
-      // the chair tips: the rider gives the chair weight, it accelerates to the floor
-      { t: 0.7, e: E_ACC, th: 0.5, rx: -0.08, hx: -0.35, armw: 0.15, cdz: -0.05 },
-      { t: 1.0, e: E_ACC, th: 1.1, rx: 0, hx: -0.28, armw: 0, cdz: -0.09 },
-      { t: 1.22, e: E_ACC, th: 1.55, hx: -0.2, cdz: -0.12 },
-      // the chair back hits the carpet and bounces twice
-      { t: 1.3, e: E_DEC, th: 1.49, hx: -0.05 },
-      { t: 1.38, e: E_ACC, th: 1.55, hx: -0.12 },
-      { t: 1.45, e: E_DEC, th: 1.53 },
-      { t: 1.52, e: E_ACC, th: 1.555, hx: 0 },
-      // he rolls/slides off the chair and flops onto the carpet beside it, legs falling over to one side
-      { t: 2.15, e: E_IO, bx: 0.5, rz: 0.85, ry: 0.3, hx: 0.25, hy: 0.5, lift: 1 },
-      { t: 2.33, e: E_DEC, by: 0.012 },
-      { t: 2.48, e: E_ACC, by: 0 },
+      // the hit: the chest is punched back, the head snaps back, the legs jerk up, the free arm is flung out
+      { t: 0.06, e: E_IMP, rx: -0.42, hx: -0.85, by: 0.014, bz: -0.035, arm: 0.75, trem: 0, look: 0.6, lg: -0.28, ra: -0.25, rb: 0.55 },
+      { t: 0.3, e: E_DEC, rx: -0.2, hx: -0.45, th: 0.07, bz: -0.012, by: 0, arm: 0.35, armw: 0.6, look: 0.1, cdz: -0.01, lg: -0.1, ra: 0.1, rb: 0.7 },
+      // the chair tips over backwards with him: his weight takes it down, the legs swing up, the arms float out
+      { t: 0.68, e: E_ACC, th: 0.48, rx: -0.12, hx: -0.4, armw: 0.15, cdz: -0.05, lg: -0.32, ra: -0.15, rb: 1.0, hz: 0.1 },
+      { t: 0.98, e: E_ACC, th: 1.08, rx: -0.04, hx: -0.32, armw: 0, cdz: -0.09, lg: -0.42, ra: -0.3, rb: 1.15, la: 0.4 },
+      { t: 1.2, e: E_ACC, th: 1.55, hx: -0.22, cdz: -0.12, lg: -0.45 },
+      // the chair back slaps the carpet: everything that was in the air keeps going and slams down, then bounces
+      { t: 1.27, e: E_DEC, th: 1.48, hx: 0.05, lg: -0.1, ra: 1.05, rb: 1.2, la: 1, hz: 0.18 },
+      { t: 1.35, e: E_ACC, th: 1.555, hx: -0.15, lg: 0.05, la: 1, ra: 1.3, rb: 1.05 },
+      { t: 1.42, e: E_DEC, th: 1.525, hx: -0.06, lg: -0.05 },
+      { t: 1.5, e: E_ACC, th: 1.555, hx: -0.1, lg: 0.12 },
+      // limp: he slides off the tipped chair sideways onto the carpet, a little roll that settles back
+      { t: 1.82, e: E_IO, ccx: -0.12, bx: 0.22, rz: 0.34, ry: 0.12, hy: 0.28, hx: 0.05, lg: 0.4, lk: 0.15, ra: 1.3, rb: 1.0, tl: 0.5 },
+      { t: 2.1, e: E_ACC, ccx: -0.34, cry: -0.35, bx: 0.47, bz: -0.04, rz: 0.2, ry: 0.24, hx: 0.22, hy: 0.62, hz: 0.12, lift: 1, lg: 0.9, lk: 0.4, ra: 1.35, rb: 0.85, tl: 1.35 },
+      // the body lands: the feet thump down, the knees fall over, the arm flops, one small rebound and it is still
+      { t: 2.22, e: E_DEC, by: 0.012, rz: 0.13, lg: 1.05, lk: 0.6, ra: 1.42, rb: 0.95, hy: 0.7, tl: 1.5 },
+      { t: 2.36, e: E_ACC, by: 0, rz: 0.16, lg: 1.0, lk: 0.54, ra: 1.4, rb: 0.9, hy: 0.66, tl: 1.45 },
+      { t: 2.5, e: E_DEC, lk: 0.56, hy: 0.68 },
       { t: FALL_S, e: E_LIN },
     ],
     lastRow(react),
@@ -358,6 +373,273 @@ function fishBust(): Clip {
 }
 
 /* -------------------------------------------------------------------------- */
+/*  Blood                                                                     */
+/* -------------------------------------------------------------------------- */
+
+const DROPS = 140;
+const SPLATS = 90;
+const GRAVITY = 9.8;
+const tm4 = new THREE.Matrix4();
+/** Lays a disc in the XY plane flat on the floor (set when the first blood is made). */
+const tqF = new THREE.Quaternion();
+const tqS = new THREE.Quaternion();
+const tvS = new THREE.Vector3();
+const tvP = new THREE.Vector3();
+const tvD = new THREE.Vector3();
+const tvA = new THREE.Vector3();
+const tvB = new THREE.Vector3();
+/** Hides an instance (set when the first blood is made). */
+const ZERO_M = new THREE.Matrix4();
+
+/** Where the bullet goes in / comes out, and which way the blood flies, in the character's model space. */
+export interface WoundSpec {
+  /** entry wound on the chest (the shirt stain grows here, the late pulses pump out of it) */
+  front: readonly [number, number, number];
+  /** exit wound on the back (the big spray at the moment of the hit) */
+  back: readonly [number, number, number];
+}
+
+/** A splat shape: a disc with a ragged edge (radius 1), lying in the XY plane. */
+function raggedDisc(seg: number, rough: number, seed: number): THREE.BufferGeometry {
+  const pos: number[] = [0, 0, 0];
+  const idx: number[] = [];
+  let r = seed;
+  const rnd = () => {
+    r = (r * 16807) % 2147483647;
+    return r / 2147483647;
+  };
+  for (let i = 0; i < seg; i++) {
+    const a = (i / seg) * Math.PI * 2;
+    const k = 1 - rough + rough * rnd() + (rnd() < 0.15 ? rough * 0.8 : 0);
+    pos.push(Math.cos(a) * k, Math.sin(a) * k, 0);
+  }
+  for (let i = 0; i < seg; i++) idx.push(0, 1 + i, 1 + ((i + 1) % seg));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * The blood of one shot victim: a spray out of the exit wound at the hit, then a few weaker heartbeat pulses out of the
+ * chest; every drop flies ballistically and leaves a splat where it lands on the carpet; a stain spreads on the shirt and a
+ * pool grows under the body once it lies still. Everything is preallocated; reset() hides it all (revive).
+ */
+class BloodFX {
+  private readonly drops: THREE.InstancedMesh;
+  private readonly splats: THREE.InstancedMesh;
+  private readonly pool: THREE.Mesh;
+  private readonly stain: THREE.Mesh;
+  private readonly p = new Float32Array(DROPS * 3);
+  private readonly vel = new Float32Array(DROPS * 3);
+  private readonly size = new Float32Array(DROPS);
+  private readonly alive = new Uint8Array(DROPS);
+  private nextDrop = 0;
+  private nextSplat = 0;
+  private t = -1;
+  private pulse = 0;
+  private poolT = -1;
+  private readonly away = new THREE.Vector3();
+
+  constructor(
+    table: THREE.Object3D,
+    private readonly group: THREE.Group,
+    stainParent: THREE.Object3D,
+    private readonly wound: WoundSpec,
+  ) {
+    tqF.setFromAxisAngle(X_AXIS, -Math.PI / 2);
+    ZERO_M.makeScale(0, 0, 0);
+    const wet = new THREE.MeshStandardMaterial({ color: 0x8c0606, roughness: 0.22, metalness: 0.05, emissive: 0x1a0000 });
+    const dry = new THREE.MeshStandardMaterial({
+      color: 0x5e0303,
+      roughness: 0.62,
+      metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const poolMat = dry.clone();
+    poolMat.color.setHex(0x520202);
+    poolMat.roughness = 0.38; // a fresh pool has a little sheen
+    poolMat.polygonOffsetFactor = -3;
+    poolMat.polygonOffsetUnits = -3;
+    this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 7, 5), wet, DROPS);
+    this.splats = new THREE.InstancedMesh(raggedDisc(14, 0.35, 7), dry, SPLATS);
+    for (const m of [this.drops, this.splats]) {
+      m.frustumCulled = false;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.name = 'Blood';
+      for (let i = 0; i < m.count; i++) m.setMatrixAt(i, ZERO_M);
+      table.add(m);
+    }
+    this.splats.receiveShadow = true;
+    this.pool = new THREE.Mesh(raggedDisc(36, 0.13, 3), poolMat);
+    this.pool.quaternion.copy(tqF);
+    this.pool.visible = false;
+    this.pool.receiveShadow = true;
+    this.pool.name = 'BloodPool';
+    table.add(this.pool);
+    const stainMat = dry.clone();
+    stainMat.color.setHex(0x6a0404);
+    this.stain = new THREE.Mesh(raggedDisc(16, 0.4, 11), stainMat);
+    this.stain.position.set(wound.front[0], wound.front[1], wound.front[2] + 0.004);
+    this.stain.visible = false;
+    this.stain.name = 'BloodStain';
+    stainParent.add(this.stain);
+  }
+
+  /** The bullet hits. `awayX/Z`: horizontal direction from the shooter to the victim (table space). */
+  start(awayX: number, awayZ: number): void {
+    this.reset();
+    this.t = 0;
+    this.pulse = 0;
+    const l = Math.hypot(awayX, awayZ) || 1;
+    this.away.set(awayX / l, 0, awayZ / l);
+    this.stain.visible = true;
+    this.stain.scale.setScalar(0.001);
+  }
+
+  reset(): void {
+    this.t = -1;
+    this.poolT = -1;
+    this.alive.fill(0);
+    for (let i = 0; i < DROPS; i++) this.drops.setMatrixAt(i, ZERO_M);
+    for (let i = 0; i < SPLATS; i++) this.splats.setMatrixAt(i, ZERO_M);
+    this.drops.instanceMatrix.needsUpdate = true;
+    this.splats.instanceMatrix.needsUpdate = true;
+    this.nextSplat = 0;
+    this.pool.visible = false;
+    this.stain.visible = false;
+  }
+
+  /** The body has come to rest: the pool starts to spread under the chest. */
+  settle(): void {
+    if (this.t < 0 || this.poolT >= 0) return;
+    this.toTable(this.wound.back, tvP);
+    this.pool.position.set(tvP.x, FLOOR_Y + 0.004, tvP.z);
+    this.pool.rotation.set(-Math.PI / 2, 0, Math.random() * 6.28);
+    this.pool.scale.setScalar(0.001);
+    this.pool.visible = true;
+    this.poolT = 0;
+  }
+
+  get active(): boolean {
+    return this.t >= 0;
+  }
+
+  /** A model-space point of the character in table space (the character group is a direct child of the table). */
+  private toTable(p: readonly [number, number, number], out: THREE.Vector3): THREE.Vector3 {
+    const g = this.group;
+    return out.set(p[0], p[1], p[2]).multiply(g.scale).applyQuaternion(g.quaternion).add(g.position);
+  }
+
+  private spawn(n: number, from: THREE.Vector3, dir: THREE.Vector3, speed0: number, speed1: number, spread: number, s0: number, s1: number): void {
+    for (let k = 0; k < n; k++) {
+      const i = this.nextDrop;
+      this.nextDrop = (this.nextDrop + 1) % DROPS;
+      const sp = speed0 + (speed1 - speed0) * Math.random();
+      // a cone around dir
+      tvD.set(dir.x + (Math.random() * 2 - 1) * spread, dir.y + (Math.random() * 2 - 1) * spread, dir.z + (Math.random() * 2 - 1) * spread).normalize();
+      this.p[i * 3] = from.x + (Math.random() - 0.5) * 0.03;
+      this.p[i * 3 + 1] = from.y + (Math.random() - 0.5) * 0.03;
+      this.p[i * 3 + 2] = from.z + (Math.random() - 0.5) * 0.03;
+      this.vel[i * 3] = tvD.x * sp;
+      this.vel[i * 3 + 1] = tvD.y * sp;
+      this.vel[i * 3 + 2] = tvD.z * sp;
+      this.size[i] = s0 + (s1 - s0) * Math.random() * Math.random();
+      this.alive[i] = 1;
+    }
+  }
+
+  private splat(x: number, z: number, r: number, vx: number, vz: number): void {
+    const i = this.nextSplat;
+    this.nextSplat = (this.nextSplat + 1) % SPLATS;
+    // fast drops smear out along their flight
+    const sp = Math.hypot(vx, vz);
+    const stretch = 1 + Math.min(1.6, sp * 0.45);
+    tqS.setFromAxisAngle(Y_AXIS, Math.atan2(vx, vz) + Math.PI / 2).multiply(tqF);
+    tvS.set(r * stretch, r, 1);
+    tvP.set(x, FLOOR_Y + 0.0025 + i * 0.00002, z);
+    this.splats.setMatrixAt(i, tm4.compose(tvP, tqS, tvS));
+    this.splats.instanceMatrix.needsUpdate = true;
+  }
+
+  update(dt: number): void {
+    if (this.t < 0) return;
+    const t0 = this.t;
+    this.t += dt;
+    const t = this.t;
+    const q = this.group.quaternion;
+
+    // the exit spray at the hit, then the heart pumps a few weaker spurts out of the chest
+    if (this.pulse === 0 && t0 <= 0.0001 + dt) {
+      this.toTable(this.wound.back, tvA);
+      // out of the back, away from the shooter, upwards
+      tvB.set(0, 0, -1).applyQuaternion(q).multiplyScalar(0.6).addScaledVector(this.away, 0.7);
+      tvB.y += 0.45;
+      this.spawn(46, tvA, tvB.normalize(), 1.6, 3.4, 0.32, 0.006, 0.02);
+      this.spawn(14, tvA, tvB, 0.5, 1.2, 0.6, 0.005, 0.012); // a mist that drops close behind him
+      this.toTable(this.wound.front, tvA);
+      tvB.set(0, -0.3, 1).applyQuaternion(q).normalize();
+      this.spawn(8, tvA, tvB, 0.4, 1.0, 0.4, 0.005, 0.012); // a little out of the front, down his shirt
+      this.pulse = 1;
+    }
+    const beats = [0.42, 0.85, 1.32, 1.9, 2.5, 3.2];
+    const counts = [12, 11, 9, 8, 6, 4];
+    const speeds = [1.25, 1.15, 1.0, 0.85, 0.7, 0.55];
+    while (this.pulse <= beats.length && t >= beats[this.pulse - 1]) {
+      const k = this.pulse - 1;
+      // out of the entry wound, along the chest's normal (straight up once he lies on his back) and a bit away
+      this.toTable(this.wound.front, tvA);
+      tvB.set(0, 0.35, 1).applyQuaternion(q).normalize();
+      tvB.y += 0.5;
+      this.spawn(counts[k], tvA, tvB.normalize(), speeds[k] * 0.6, speeds[k], 0.28, 0.006, 0.016);
+      this.pulse++;
+    }
+
+    // the drops fly; each one that reaches the carpet becomes a splat
+    let any = false;
+    for (let i = 0; i < DROPS; i++) {
+      if (!this.alive[i]) continue;
+      any = true;
+      const j = i * 3;
+      this.vel[j + 1] -= GRAVITY * dt;
+      this.p[j] += this.vel[j] * dt;
+      this.p[j + 1] += this.vel[j + 1] * dt;
+      this.p[j + 2] += this.vel[j + 2] * dt;
+      const r = this.size[i];
+      if (this.p[j + 1] <= FLOOR_Y + r * 0.5) {
+        this.alive[i] = 0;
+        this.drops.setMatrixAt(i, ZERO_M);
+        this.splat(this.p[j], this.p[j + 2], r * (2.2 + Math.random() * 1.6), this.vel[j], this.vel[j + 2]);
+        continue;
+      }
+      // a falling drop stretches a little along its velocity
+      tvD.set(this.vel[j], this.vel[j + 1], this.vel[j + 2]);
+      const v = tvD.length();
+      tqS.setFromUnitVectors(Y_AXIS, v > 0.001 ? tvD.multiplyScalar(1 / v) : Y_AXIS);
+      tvS.set(r, r * (1 + Math.min(1.5, v * 0.25)), r);
+      tvP.set(this.p[j], this.p[j + 1], this.p[j + 2]);
+      this.drops.setMatrixAt(i, tm4.compose(tvP, tqS, tvS));
+    }
+    if (any || t0 < 0.05) this.drops.instanceMatrix.needsUpdate = true;
+
+    // the stain spreads through the shirt
+    const sk = Math.min(1, t / 1.6);
+    this.stain.scale.setScalar(0.075 * (0.25 + 0.75 * (1 - (1 - sk) * (1 - sk))) + 0.02 * Math.min(1, Math.max(0, (t - 1.6) / 5)));
+
+    // the pool spreads, quickly at first, then slower and slower
+    if (this.poolT >= 0 && this.poolT < 12) {
+      this.poolT += dt;
+      const u = Math.min(1, this.poolT / 9);
+      const r = 0.06 + 0.3 * (1 - Math.pow(1 - u, 3));
+      this.pool.scale.set(r * 1.15, r, 1);
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /*  One seat                                                                  */
 /* -------------------------------------------------------------------------- */
 
@@ -380,7 +662,40 @@ interface SeatSpec {
   bust: Clip;
   /** tremble: positional (m) and rotational (rad) amplitude per unit, and frequency (Hz) */
   trem: { pos: number; rot: number; hz: number };
+  /** Hinged limbs (model-space parts and pivots) for a limp fall; see SeatDeath.setLimbs. */
+  limbs?: LimbsSpec;
+  /** Where he bleeds from; no blood when absent. */
+  wound?: WoundSpec;
 }
+
+/** Model parts that swing as one piece about a pivot (glTF model space). */
+export interface LimbsSpec {
+  /** both legs (thigh + shin + shoes), hinged at the hip */
+  legs: { names: readonly string[]; pivot: readonly [number, number, number] };
+  /** the arm that is NOT driven by the IK rig, hinged at the shoulder */
+  arm?: { names: readonly string[]; pivot: readonly [number, number, number] };
+  /** where the IK arm's hand goes when he lies dead (model space), driven by channel `la` */
+  limpHand?: readonly [number, number, number];
+  /** the tail, twisted about `axis` (its base -> tip direction) at its base by channel `tl` */
+  tail?: { names: readonly string[]; pivot: readonly [number, number, number]; axis: readonly [number, number, number] };
+}
+
+/** The fox's model (assets/fox.glb, every part is a mesh baked in model space under one identity node). */
+const FOX_LIMBS: LimbsSpec = {
+  legs: { names: ['F_Leg1', 'F_Leg-1', 'F_Shoe1', 'F_Shoe1b', 'F_Shoe-1', 'F_Shoe-1b'], pivot: [0, 0.06, 0.02] },
+  arm: {
+    names: ['F_Sleeve1', 'F_Cuff1', 'F_Arm1', 'F_Paw1', 'F_Fing1_0', 'F_Fing1_1', 'F_Fing1_2', 'F_Fing1_3', 'F_Ring', 'F_Link', 'F_Card'],
+    pivot: [0.235, 0.636, 0.004],
+  },
+  limpHand: [-0.43, 0.27, -0.1],
+  tail: { names: ['F_Tail'], pivot: [-0.12, 0.12, -0.16], axis: [-0.49, -0.87, 0] },
+};
+const FOX_WOUND: WoundSpec = { front: [0.035, 0.52, 0.102], back: [0.03, 0.5, -0.17] };
+/** The Old Pug (built in code): the shirt panel in the open cardigan, and his back. */
+const PUG_WOUND: WoundSpec = { front: [0.03, 0.4, 0.212], back: [0.02, 0.38, -0.15] };
+/** Little Fish (assets/fish.glb): the shirt below his fins, beside the tie, and his back. */
+const FISH_WOUND: WoundSpec = { front: [0.045, 0.3, 0.164], back: [0.02, 0.32, -0.19] };
+const WOUNDS: Record<'pug' | 'fox' | 'fish', WoundSpec> = { pug: PUG_WOUND, fox: FOX_WOUND, fish: FISH_WOUND };
 
 type RestProvider = (seat: SeatId, out: THREE.Vector3) => boolean;
 
@@ -409,6 +724,12 @@ class SeatDeath {
   private readonly c: number;
   private readonly s: number;
   private readonly chairY0: number;
+  private legPivot: THREE.Object3D | null = null;
+  private armPivot: THREE.Object3D | null = null;
+  private tailPivot: THREE.Object3D | null = null;
+  private readonly tailAxis = new THREE.Vector3(0, 1, 0);
+  private blood: BloodFX | null = null;
+  private stainParent: THREE.Object3D | null = null;
 
   constructor(
     readonly seat: SeatId,
@@ -438,6 +759,39 @@ class SeatDeath {
     this.rig = r;
     this.armDone = false;
     this.armUpReady = false;
+  }
+
+  /**
+   * Wraps the limb parts of the loaded model in pivot groups (hip, shoulder) so the fall can let them swing: the model is
+   * made of rigid meshes, without this the legs and the free arm stay in the sitting pose while the body tips over.
+   */
+  setModel(model: THREE.Object3D): void {
+    const spec = this.spec.limbs;
+    this.stainParent = model;
+    if (!spec) return;
+    const legs = model.getObjectByName(spec.legs.names[0]);
+    const parent = legs?.parent;
+    if (!parent) return;
+    model.updateMatrixWorld(true);
+    const wrap = (names: readonly string[], pivot: readonly [number, number, number], label: string): THREE.Object3D => {
+      const g = new THREE.Group();
+      g.name = label;
+      g.position.set(pivot[0], pivot[1], pivot[2]);
+      parent.add(g);
+      g.updateMatrixWorld(true);
+      for (const n of names) {
+        const o = model.getObjectByName(n);
+        if (o && o.parent) g.attach(o);
+      }
+      return g;
+    };
+    this.legPivot = wrap(spec.legs.names, spec.legs.pivot, 'DeathHip');
+    if (spec.arm) this.armPivot = wrap(spec.arm.names, spec.arm.pivot, 'DeathShoulder');
+    if (spec.tail) {
+      this.tailPivot = wrap(spec.tail.names, spec.tail.pivot, 'DeathTail');
+      this.tailAxis.set(spec.tail.axis[0], spec.tail.axis[1], spec.tail.axis[2]).normalize();
+    }
+    this.stainParent = parent;
   }
 
   /** The gun is levelled at him: start the fear reaction. (shooterX/Z: the monster's chair, table-local.) */
@@ -498,6 +852,11 @@ class SeatDeath {
     this.phase = 2;
     this.t = 0;
     this.measureLift();
+    const table = this.group.parent;
+    if (this.spec.wound && table) {
+      if (!this.blood) this.blood = new BloodFX(table, this.group, this.stainParent ?? this.group, this.spec.wound);
+      this.blood.start(this.cx0 - shooterX, this.cz0 - shooterZ);
+    }
     if (this.rig && !this.rest.get(this.seat, tv1)) {
       // no IK rest pose for this character: the arm simply drops to its authored rest pose
       this.rig.setPose(tv1.set(0, 0, 0), 0, 0);
@@ -517,6 +876,10 @@ class SeatDeath {
     this.chair.quaternion.setFromAxisAngle(Y_AXIS, this.yaw);
     this.group.scale.setScalar(1);
     this.group.visible = true;
+    this.legPivot?.quaternion.identity();
+    this.armPivot?.quaternion.identity();
+    this.tailPivot?.quaternion.identity();
+    this.blood?.reset();
     this.restoreHead();
     this.armDone = false;
     this.armUpReady = false;
@@ -546,6 +909,10 @@ class SeatDeath {
   }
 
   update(dt: number, time: number): void {
+    if (this.blood?.active) {
+      this.blood.update(dt);
+      if (this.phase === 3) this.blood.settle();
+    }
     if (this.phase === 0 || this.phase === 3 || this.phase === 5) return;
     this.t += dt;
     if (this.phase === 4) {
@@ -603,6 +970,19 @@ class SeatDeath {
     tq2.setFromAxisAngle(X_AXIS, -th);
     ch.quaternion.copy(tq1).multiply(tq2);
 
+    // the hinged limbs (fox): legs about the hip, the free arm about the shoulder
+    if (this.legPivot) {
+      tq1.setFromAxisAngle(Y_AXIS, side * v[IDX.lk]);
+      tq2.setFromAxisAngle(X_AXIS, v[IDX.lg]);
+      this.legPivot.quaternion.copy(tq1).multiply(tq2);
+    }
+    if (this.armPivot) {
+      tq1.setFromAxisAngle(Z_AXIS, v[IDX.rb]);
+      tq2.setFromAxisAngle(X_AXIS, v[IDX.ra]);
+      this.armPivot.quaternion.copy(tq1).multiply(tq2);
+    }
+    if (this.tailPivot) this.tailPivot.quaternion.setFromAxisAngle(this.tailAxis, v[IDX.tl]);
+
     // the head
     const h = this.head;
     if (h) {
@@ -620,9 +1000,18 @@ class SeatDeath {
     if (!rig || this.armDone) return;
     const v = this.v;
     const w = v[IDX.armw];
+    const limp = this.spec.limbs?.limpHand;
+    const la = limp ? v[IDX.la] : 0;
+    if (limp && la > 0.001) {
+      // dead weight: the hand lies on the carpet beside his hip (model space -> table space)
+      const g = this.group;
+      tv1.set(limp[0], limp[1], limp[2]).multiply(g.scale).applyQuaternion(g.quaternion).add(g.position);
+      rig.setPose(tv1, Math.min(1, la), 0);
+      return;
+    }
     if (w <= 0.0005 && (this.phase === 2 || this.phase === 3)) {
       rig.setPose(tv1.set(0, 0, 0), 0, 0);
-      this.armDone = true;
+      if (!limp) this.armDone = true; // the fox's arm still has its limp flop to come
       return;
     }
     // IK pose: from the resting hand towards a raised hand in front of the face
@@ -889,7 +1278,14 @@ export class DeathSystem {
     const clips = seat === 'pug' ? pugClips() : seat === 'fox' ? foxClips() : fishClips();
     const trem = seat === 'fish' ? { pos: 0.004, rot: 0.03, hz: 38 } : seat === 'fox' ? { pos: 0.0015, rot: 0.02, hz: 9 } : { pos: 0.0008, rot: 0.03, hz: 5.5 };
     const bust = seat === 'pug' ? pugBust() : seat === 'fox' ? foxBust() : fishBust();
-    this.seats[seat] = new SeatDeath(seat, group, chair, { react: clips.react, fall: clips.fall, bust, trem }, this.rest);
+    const fox = seat === 'fox';
+    this.seats[seat] = new SeatDeath(
+      seat,
+      group,
+      chair,
+      { react: clips.react, fall: clips.fall, bust, trem, limbs: fox ? FOX_LIMBS : undefined, wound: WOUNDS[seat] },
+      this.rest,
+    );
   }
 
   /**
@@ -907,6 +1303,11 @@ export class DeathSystem {
 
   setHead(seat: DeathSeat, head: THREE.Object3D | null): void {
     this.seats[seat]?.setHead(head);
+  }
+
+  /** The character's loaded model (after its arm rig is made): hinges the limbs for a limp fall and hosts the blood stain. */
+  setModel(seat: DeathSeat, model: THREE.Object3D): void {
+    this.seats[seat]?.setModel(model);
   }
 
   setRig(seat: DeathSeat | 'tilt', rig: ArmRig | null): void {
