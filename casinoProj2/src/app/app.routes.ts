@@ -2,7 +2,7 @@ import { Routes } from '@angular/router';
 import { MenuComponent } from './menu/menu.component';
 
 export const routes: Routes = [
-  { path: '', component: MenuComponent, title: 'Casino Chaos' },
+  { path: '', component: MenuComponent, title: 'Chaos Casino' },
   {
     path: 'casino-floor',
     title: 'Casino floor',

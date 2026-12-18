@@ -38,6 +38,7 @@ import {
   suitOf,
 } from './poker/poker-types';
 import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tournament-dialogs.component';
+import { LoadingService } from '../shared/loading.service';
 import { InventoryComponent } from './inventory.component';
 import { BODY_ARMOR, ItemDef } from './items';
 import { TournamentHudComponent } from './poker/tournament-hud.component';
@@ -92,6 +93,7 @@ const clampTo = (v: number, lo: number, hi: number): number => Math.min(hi, Math
 })
 export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   private readonly zone = inject(NgZone);
+  private readonly loadingScreen = inject(LoadingService);
   protected readonly wallet = inject(BlackjackService);
 
   @ViewChild('stage', { static: true }) private stage!: ElementRef<HTMLElement>;
@@ -315,15 +317,19 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
           this.scene?.resize(stage.clientWidth, stage.clientHeight),
         );
         this.resizeObserver.observe(stage);
+        // the loading screen from the title menu goes away once the first frames are drawn
+        requestAnimationFrame(() => requestAnimationFrame(() => this.loadingScreen.finish()));
       });
     } catch (error) {
       console.error('The casino floor could not start', error);
       this.failed.set(true);
+      this.loadingScreen.finish();
     }
   }
 
   ngOnDestroy(): void {
     this.resizeObserver?.disconnect();
+    this.loadingScreen.finish();
     if (this.showdownTimer) clearTimeout(this.showdownTimer);
     if (this.respawnTimer) clearTimeout(this.respawnTimer);
     if (this.bannerTimer) clearTimeout(this.bannerTimer);

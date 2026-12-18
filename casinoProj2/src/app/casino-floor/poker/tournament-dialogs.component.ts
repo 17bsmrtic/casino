@@ -29,7 +29,7 @@ interface StandingView {
         <div class="scrim">
           <section class="dlg" role="dialog" aria-modal="true" aria-labelledby="td-entry" tabindex="-1" data-autofocus>
             <p class="speaker">The dealer</p>
-            <h2 id="td-entry">Casino Chaos Texas Hold'em tournament</h2>
+            <h2 id="td-entry">Chaos Casino Texas Hold'em tournament</h2>
             <dl class="facts">
               <div><dt>Entry fee</dt><dd>{{ entryFee() | number }} chips</dd></div>
               <div><dt>Players</dt><dd>{{ entrants }} players, everybody starts with {{ startStack }} chips</dd></div>

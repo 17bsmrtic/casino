@@ -94,12 +94,12 @@
 .casino {
   color: var(--ivory);
   text-shadow: 0 0.04em 0 rgba(0, 0, 0, 0.5);
+  letter-spacing: 0.1em;
+  margin-top: 0.06em;
 }
 
 .chaos {
   color: var(--blood);
-  letter-spacing: 0.1em;
-  margin-top: 0.06em;
 }
 
 .tag {

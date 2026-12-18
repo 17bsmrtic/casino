@@ -16,13 +16,13 @@
 
   <section class="hero">
     <h1 class="logo">
-      <span class="word casino">Casino</span>
       <span class="word chaos">Chaos</span>
+      <span class="word casino">Casino</span>
     </h1>
     <p class="tag"><span aria-hidden="true">&spades;</span> Texas Hold&rsquo;em <span class="dot" aria-hidden="true">&bull;</span> Don&rsquo;t tilt the monster</p>
 
     <nav class="actions" aria-label="Main menu">
-      <a class="start" routerLink="/casino-floor">
+      <a class="start" href="/casino-floor" (click)="onStartClick($event)">
         <span class="spread" aria-hidden="true">
           <span class="card" style="--x: 0em; --y: 1.1em; --r: -15deg" data-r="A" data-s="&spades;"></span>
           <span class="card" style="--x: 4.7em; --y: 0.2em; --r: -7deg" data-r="K" data-s="&spades;"></span>
