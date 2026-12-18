@@ -39,6 +39,7 @@ import {
 } from './poker/poker-types';
 import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tournament-dialogs.component';
 import { InventoryComponent } from './inventory.component';
+import { BODY_ARMOR, ItemDef } from './items';
 import { TournamentHudComponent } from './poker/tournament-hud.component';
 import { ordinal } from './poker/tournament-util';
 
@@ -99,6 +100,13 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly locked = signal(false);
   /** The game open on top of the floor (blackjack / fruit wheel), or null. */
   protected readonly inventoryOpen = signal(false);
+  /** What the player owns. For now everybody starts with a Body Armor. */
+  protected readonly ownedItems = signal<readonly (ItemDef | null)[]>([BODY_ARMOR]);
+  protected readonly noSlots: readonly (ItemDef | null)[] = [];
+  /** Ids of owned items that are broken right now (the armor after it stopped a bullet, until the next tournament). */
+  protected readonly brokenIds = computed(() => (this.snap()?.armor === 'broken' ? [BODY_ARMOR.id] : []));
+  /** The screen flash when the armor takes a bullet. */
+  protected readonly armorFlash = signal(false);
   protected readonly activeGame = signal<'blackjack' | 'fruit' | null>(null);
   protected readonly failed = signal(false);
   protected readonly showHelp = signal(true);
@@ -271,6 +279,11 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
               }
             }),
           onDeathFx: (v) => this.zone.run(() => this.deathFx.set(v)),
+          onArmorHit: () =>
+            this.zone.run(() => {
+              this.armorFlash.set(true);
+              setTimeout(() => this.zone.run(() => this.armorFlash.set(false)), 900);
+            }),
           poker: {
             seated: (on) => this.zone.run(() => this.onSeated(on)),
             snapshot: (s) => this.zone.run(() => this.onSnapshot(s)),
@@ -284,8 +297,14 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
             loot: (shooter, victim, amount) => this.zone.run(() => this.onLoot(shooter, victim, amount)),
             tournamentOver: (r) => this.zone.run(() => this.onTournamentOver(r)),
             tilt: (_level, _delta, cause, reason) => this.zone.run(() => this.onTilt(cause, reason)),
-            shot: (_shooter, victim) =>
-              this.zone.run(() => this.pushLog('result', SEAT_NAME['tilt'], victim === 'player' ? 'shoots you!' : `shoots ${SEAT_NAME[victim]}`)),
+            shot: (_shooter, victim, _ms, blocked) =>
+              this.zone.run(() =>
+                this.pushLog(
+                  'result',
+                  SEAT_NAME['tilt'],
+                  blocked ? 'shoots you, but your body armor stops it!' : victim === 'player' ? 'shoots you!' : `shoots ${SEAT_NAME[victim]}`,
+                ),
+              ),
             playerKilled: () => this.zone.run(() => this.onPlayerKilled()),
           },
         });
@@ -399,7 +418,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.leaveConfirm.set(false);
     let ok = false;
     try {
-      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown());
+      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(this.ownedItems().some((i) => i?.id === BODY_ARMOR.id)));
     } catch (error) {
       console.error('The tournament could not start', error);
     }

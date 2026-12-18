@@ -287,6 +287,8 @@ export interface PokerSnapshot {
   tiltTarget: SeatId | null;
   /** The bar is full but it is heads-up: no bullets, he plays like a maniac instead. */
   tiltBerserk: boolean;
+  /** The human's body armor (item): 'none' = not worn this tournament, 'ready' = it will stop the next shot, 'broken' = it already stopped one. */
+  armor: 'none' | 'ready' | 'broken';
   tournament: TournamentState;
 }
 
@@ -326,8 +328,8 @@ export interface PokerEvents {
   tournamentOver(result: TournamentResult): void;
   /** The Tilt Monster's bar changed. `level` is the new value 0..1, `delta` the change (negative = he calmed down), `cause` who/what moved it (null = time passing), `reason` a short caption, e.g. "Beaten by You". */
   tilt(level: number, delta: number, cause: SeatId | null, reason: string): void;
-  /** The kill sequence starts now (see KILL_TIMELINE). The game is frozen for `durationMs` (= KILL_MS). The victim's snapshot seat is already `dead`. */
-  shot(shooter: SeatId, victim: SeatId, durationMs: number): void;
+  /** The kill sequence starts now (see KILL_TIMELINE). The game is frozen for `durationMs` (= KILL_MS). The victim's snapshot seat is already `dead`, unless `blocked` is true: the human's body armor stops this bullet, nobody dies and the armor is 'broken'. */
+  shot(shooter: SeatId, victim: SeatId, durationMs: number, blocked?: boolean): void;
   /** Emitted once, KILL_MS after `shot`, when the victim was the human. The human is no longer seated: phase is 'away', the stack is lost, standUp() returns 0. The UI sends the player back to the start with the starting chips. */
   playerKilled(): void;
 }
@@ -362,7 +364,7 @@ export interface IPokerGame {
    * Starts a new tournament: the human takes the chair, all five start with STARTING_STACK, level 1 begins, the first hand is dealt.
    * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
-  sitDown(): void;
+  sitDown(options?: { armor?: boolean }): void;
   /** Only valid while snapshot.toAct === 'player'. Illegal actions are repaired (e.g. a short raise becomes a call). */
   playerAct(action: PlayerAction): void;
   /**

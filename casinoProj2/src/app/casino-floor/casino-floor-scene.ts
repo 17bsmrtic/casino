@@ -41,6 +41,8 @@ export interface FloorCallbacks {
    * value changes noticeably (steps of about 0.02), and with 0 when it ends. Also readable at any time with scene.deathFx().
    */
   onDeathFx?(strength: number): void;
+  /** The Tilt Monster's bullet hit the player's body armor (BANG, nobody dies): flash the screen. */
+  onArmorHit?(): void;
 }
 
 /** The game's own events (snapshot, action, dealer, board, dealt, handComplete, eliminated, blinds, loot, tournamentOver, tilt, shot, playerKilled), plus the moment the player sits down at or leaves the poker table. */
@@ -222,7 +224,7 @@ export class CasinoFloorScene {
   private readonly deaths = new DeathSystem();
   private tilt?: TiltCharacter;
   /** The kill sequence that is playing (scene clock, ms since the `shot` event). */
-  private kill: { shooter: SeatId; victim: SeatId; t: number; reacted: boolean; fired: boolean } | null = null;
+  private kill: { shooter: SeatId; victim: SeatId; t: number; reacted: boolean; fired: boolean; blocked: boolean } | null = null;
   /** The human is the victim: the camera falls, look input is off until respawnPlayer(). */
   private humanDying = false;
   private deathFxLast = 0;
@@ -427,14 +429,14 @@ export class CasinoFloorScene {
    * the chair and the game is 'away' (first time, after quitting) or 'finished' (play again): everything on the table (characters,
    * chairs, chips, cards, clock) is restored first. Returns false, and the caller must refund, when the game refused.
    */
-  pokerSitDown(): boolean {
+  pokerSitDown(armor = false): boolean {
     const game = this.game;
     if (!game || !this.seated || this.humanDying) return false;
     const phase = game.getSnapshot().phase;
     if (phase !== 'away' && phase !== 'finished') return false;
     this.resetTable();
     try {
-      game.sitDown();
+      game.sitDown({ armor });
     } catch (error) {
       console.error('The poker game refused to start the tournament', error);
       return false;
@@ -574,10 +576,10 @@ export class CasinoFloorScene {
         this.pokerView?.onTilt(level, delta, cause, reason);
         ui?.tilt(level, delta, cause, reason);
       },
-      shot: (shooter, victim, durationMs) => {
+      shot: (shooter, victim, durationMs, blocked) => {
         if (!live()) return;
-        this.beginKill(shooter, victim);
-        ui?.shot(shooter, victim, durationMs);
+        this.beginKill(shooter, victim, blocked === true);
+        ui?.shot(shooter, victim, durationMs, blocked);
       },
       playerKilled: () => {
         if (!live()) return;
@@ -690,10 +692,13 @@ export class CasinoFloorScene {
   }
 
   /** The kill sequence starts now. */
-  private beginKill(shooter: SeatId, victim: SeatId): void {
-    this.kill = { shooter, victim, t: 0, reacted: false, fired: false };
-    this.pokerView?.onShot(shooter, victim);
-    if (victim === 'player') this.humanDying = true;
+  private beginKill(shooter: SeatId, victim: SeatId, blocked = false): void {
+    // blocked: the player's body armor stops the bullet. The monster still aims and fires at the camera, but nobody falls.
+    this.kill = { shooter, victim, t: 0, reacted: false, fired: false, blocked };
+    if (!blocked) {
+      this.pokerView?.onShot(shooter, victim);
+      if (victim === 'player') this.humanDying = true;
+    }
     const tilt = this.tilt;
     // (the game never shoots heads-up; should a `shot` come anyway, a berserk monster keeps his pistol on the table: startShot() ignores it
     //  and the victim's scripted death runs on the scene's own clock)
@@ -727,6 +732,11 @@ export class CasinoFloorScene {
     const k = this.kill;
     if (!k || k.fired) return;
     k.fired = true;
+    if (k.blocked) {
+      k.reacted = true;
+      this.cb.onArmorHit?.();
+      return;
+    }
     if (!k.reacted) {
       k.reacted = true;
       this.shooterXZ(this.shooterAt);
@@ -750,7 +760,7 @@ export class CasinoFloorScene {
     const k = this.kill;
     if (k) {
       k.t += dt * 1000;
-      if (!k.reacted && k.t >= KILL_TIMELINE.aim) {
+      if (!k.reacted && !k.blocked && k.t >= KILL_TIMELINE.aim) {
         k.reacted = true;
         this.shooterXZ(this.shooterAt);
         this.deaths.aim(k.victim, this.shooterAt.x, this.shooterAt.z);

@@ -813,3 +813,7 @@ button.btn {
   .bank strong { font-size: 0.95rem; }
   .standup { min-height: 2rem; padding: 0 0.7rem; }
 }
+
+.armor-flash{position:absolute;inset:0;z-index:30;pointer-events:none;background:radial-gradient(circle,rgba(190,200,215,.55),rgba(190,200,215,.12) 60%,transparent);animation:armor-hit .9s ease-out forwards}
+@keyframes armor-hit{from{opacity:1}to{opacity:0}}
+@media (prefers-reduced-motion:reduce){.armor-flash{animation-duration:.3s}}

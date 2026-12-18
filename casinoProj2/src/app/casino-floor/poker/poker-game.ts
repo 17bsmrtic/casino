@@ -113,6 +113,8 @@ const ordinal = (n: number): string => {
   return `${n}${['th', 'st', 'nd', 'rd'][n % 10 < 4 ? n % 10 : 0]}`;
 };
 
+type ArmorState = 'none' | 'ready' | 'broken';
+
 interface KillPlan {
   victim: SeatId;
   kind: 'bar' | 'desperation';
@@ -161,6 +163,10 @@ export class PokerGame implements IPokerGame {
   /** The tilt seat's stack when the current hand started. */
   private tiltStart = 0;
   private killVictim: SeatId | null = null;
+  /** The human's body armor: stops one shot per tournament, repaired by the next sitDown(). */
+  private armor: ArmorState = 'none';
+  /** The shot that the armor stopped (the game is frozen for KILL_MS like for a real shot). */
+  private blockedPlan: KillPlan | null = null;
 
   constructor(private events: PokerEvents, private ais: Record<AISeatId, PokerAI>, options?: Partial<PokerOptions>) {
     this.o = { ...defaultOptions(), ...(options ?? {}) };
@@ -180,7 +186,7 @@ export class PokerGame implements IPokerGame {
 
   getSnapshot(): PokerSnapshot { return this.buildSnapshot(); }
 
-  sitDown(): void {
+  sitDown(options?: { armor?: boolean }): void {
     if (this.disposed) throw new Error('game disposed');
     if (this.phase !== 'away' && this.phase !== 'finished') throw new Error('already seated');
     // a completely fresh tournament
@@ -192,6 +198,8 @@ export class PokerGame implements IPokerGame {
     this.humanPlace = null;
     this.overFired = false;
     this.killVictim = null;
+    this.blockedPlan = null;
+    this.armor = options?.armor ? 'ready' : 'none'; // a new tournament repairs the armor
     this.desperationVictim = null;
     this.stacks = this.freshStacks();
     // test hook: seats that start with no chips are not in the tournament (they take the worst places)
@@ -634,6 +642,20 @@ export class PokerGame implements IPokerGame {
   /** The monster shoots. Eliminates the victim, freezes the game (and the blind clock) for KILL_MS and loots the stack at KILL_TIMELINE.down. */
   private startKill(plan: KillPlan): void {
     const victim = plan.victim;
+    if (victim === 'player' && this.armor === 'ready') {
+      // the body armor takes the bullet: the sequence plays out, but nobody dies and nothing is looted
+      this.armor = 'broken';
+      this.blockedPlan = plan;
+      this.freezeClock();
+      this.thinking = null;
+      this.phase = 'shooting';
+      this.message = 'Your body armor stops the bullet! It is broken now.';
+      this.events.shot(TILT_SEAT, victim, KILL_MS, true);
+      this.emitSnapshot();
+      this.later(KILL_TIMELINE.holster, () => { if (this.meter.pending || this.meter.level !== TILT.afterKill) { this.meter.afterKill(); this.emitSnapshot(); } });
+      this.later(KILL_MS, () => this.endKill());
+      return;
+    }
     const place = this.inSeats().length;
     this.killVictim = victim;
     this.dead.add(victim);
@@ -665,6 +687,28 @@ export class PokerGame implements IPokerGame {
   }
 
   private endKill(): void {
+    const blocked = this.blockedPlan;
+    if (blocked) {
+      this.blockedPlan = null;
+      if (this.meter.pending || this.meter.level !== TILT.afterKill) this.meter.afterKill();
+      this.resumeClock();
+      if (blocked.kind === 'desperation') {
+        // the monster had lost his last chip and the bullet that was meant to save him was stopped: he is out like anybody who busts
+        const place = this.inSeats().length;
+        this.out.add(TILT_SEAT);
+        this.placeOf[TILT_SEAT] = place;
+        this.unstickButton();
+        this.events.dealer(`${SEAT_NAME[TILT_SEAT]} is out in ${ordinal(place)} place.`);
+        this.events.eliminated(TILT_SEAT, place, prizeFor(place), 'bust');
+        this.message = `${SEAT_NAME[TILT_SEAT]} is out in ${ordinal(place)} place.`;
+        this.emitSnapshot();
+        if (this.inSeats().length <= 1) { this.later(this.o.eliminationMs, () => this.finishTournament()); return; }
+        this.continueAfterHand(true);
+        return;
+      }
+      this.continueAfterHand(false);
+      return;
+    }
     const victim = this.killVictim;
     this.killVictim = null;
     if (this.meter.pending || this.meter.level !== TILT.afterKill) this.meter.afterKill();
@@ -740,6 +784,7 @@ export class PokerGame implements IPokerGame {
   /** Back to the empty table: the human is gone (quit or killed). Everything but the AI bodies of the shot is reset; sitDown() does the rest. */
   private resetToAway(): void {
     this.killVictim = null;
+    this.blockedPlan = null;
     this.desperationVictim = null;
     this.dead.delete('player');
     const keep = new Set(this.dead);
@@ -869,6 +914,7 @@ export class PokerGame implements IPokerGame {
       tilt: this.meter.level,
       tiltTarget: this.meter.target && !this.out.has(this.meter.target) ? this.meter.target : null,
       tiltBerserk: this.isBerserk(),
+      armor: this.armor,
       tournament: tstate,
     };
   }

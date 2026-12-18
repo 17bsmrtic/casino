@@ -188,8 +188,12 @@
     </section>
   }
 
+  @if (armorFlash()) {
+    <div class="armor-flash" aria-hidden="true"></div>
+  }
+
   @if (inventoryOpen()) {
-    <app-inventory (close)="closeInventory()" />
+    <app-inventory [items]="ownedItems()" [perks]="noSlots" [curses]="noSlots" [broken]="brokenIds()" (close)="closeInventory()" />
   }
 
   <app-tournament-dialogs

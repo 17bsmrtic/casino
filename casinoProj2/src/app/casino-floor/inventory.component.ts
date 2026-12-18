@@ -1,10 +1,5 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-
-/** What one slot holds. Nothing can be collected yet, so every slot is empty for now. */
-export interface InventorySlot {
-  name: string;
-  note?: string;
-}
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ItemDef, TIERS } from './items';
 
 export const INVENTORY_SLOTS = 5;
 
@@ -20,7 +15,7 @@ const COLUMNS: readonly Column[] = [
   { key: 'curses', title: 'Curses', hint: 'Bad luck you carry' },
 ];
 
-/** The pause screen: an inventory with three columns (perks, items, curses) of five slots each. */
+/** The pause screen: an inventory with three columns (perks, items, curses) of five slots each. Borders show the tier. */
 @Component({
   selector: 'app-inventory',
   standalone: true,
@@ -39,20 +34,39 @@ const COLUMNS: readonly Column[] = [
               <p class="hint">{{ col.hint }}</p>
               <ol>
                 @for (n of slotNumbers; track n) {
-                  <li class="slot" [class.full]="!!slotOf(col.key, n)" [attr.aria-label]="col.title + ' slot ' + (n + 1) + ': ' + (slotOf(col.key, n)?.name ?? 'empty')">
-                    @if (slotOf(col.key, n); as s) {
-                      <span class="name">{{ s.name }}</span>
-                      @if (s.note) { <span class="note">{{ s.note }}</span> }
-                    } @else {
-                      <span class="num">{{ n + 1 }}</span>
-                    }
-                  </li>
+                  @if (slotOf(col.key, n); as it) {
+                    <li
+                      class="slot full"
+                      tabindex="0"
+                      [class.broken]="isBroken(it)"
+                      [style.border-color]="tierColor(it)"
+                      [attr.aria-label]="it.name + ', ' + tierLabel(it) + (isBroken(it) ? ', broken' : '')"
+                      (mouseenter)="hover.set(it)"
+                      (focus)="hover.set(it)"
+                      (mouseleave)="hover.set(null)"
+                      (blur)="hover.set(null)"
+                    >
+                      <img [src]="it.image" [alt]="it.name" draggable="false" />
+                      <span class="name">{{ it.name }}</span>
+                      <span class="tier" [style.color]="tierColor(it)">{{ isBroken(it) ? 'Broken' : tierLabel(it) }}</span>
+                    </li>
+                  } @else {
+                    <li class="slot" [attr.aria-label]="col.title + ' slot ' + (n + 1) + ': empty'"><span class="num">{{ n + 1 }}</span></li>
+                  }
                 }
               </ol>
               <p class="count">{{ countOf(col.key) }} / {{ max }}</p>
             </div>
           }
         </div>
+        <p class="detail">
+          @if (hover(); as it) {
+            <b [style.color]="tierColor(it)">{{ it.name }}</b> <span class="kind">{{ tierLabel(it) }} {{ it.kind }}</span><br />{{ it.description }}
+            @if (isBroken(it)) { <br /><em>Broken: it is repaired when you start the next tournament.</em> }
+          } @else {
+            {{ total() === 0 ? 'Nothing here yet.' : 'Point at an item to read what it does.' }}
+          }
+        </p>
       </section>
     </div>
   `,
@@ -71,37 +85,56 @@ const COLUMNS: readonly Column[] = [
     .perks h3 { color: #8fd18f; } .items h3 { color: #e6c872; } .curses h3 { color: #e0695f; }
     .hint { margin: 0.15rem 0 0.55rem; font-size: 0.72rem; color: #a69373; }
     ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
-    .slot { display: flex; flex-direction: column; justify-content: center; min-height: 2.9rem; padding: 0.35rem 0.6rem; border: 1px dashed #4a3a24; border-radius: 8px; background: #17100c; }
-    .slot.full { border-style: solid; border-color: #b9954a; }
-    .num { font-size: 0.8rem; color: #4f4130; }
-    .name { font-weight: 600; font-size: 0.9rem; }
-    .note { font-size: 0.72rem; color: #a69373; }
+    .slot { display: flex; align-items: center; gap: 0.55rem; min-height: 3.1rem; padding: 0.3rem 0.6rem; border: 1px dashed #4a3a24; border-radius: 8px; background: #17100c; }
+    .slot.full { border-style: solid; border-width: 2px; cursor: default; }
+    .slot.full:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+    .slot img { width: 2.4rem; height: 2.4rem; flex: none; object-fit: contain; }
+    .slot.broken img { filter: grayscale(1) brightness(0.55); }
+    .slot.broken .name { text-decoration: line-through; opacity: 0.7; }
+    .num { font-size: 0.8rem; color: #4f4130; margin: 0 auto; }
+    .name { font-weight: 600; font-size: 0.9rem; flex: 1; min-width: 0; }
+    .tier { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; }
     .count { margin: 0.5rem 0 0; text-align: right; font-size: 0.72rem; color: #8a7857; }
+    .detail { min-height: 3.2rem; margin: 0.9rem 0 0; padding: 0.6rem 0.8rem; font-size: 0.82rem; line-height: 1.4; color: #cdbf9f; background: #0f0a08; border: 1px solid #3a2c1c; border-radius: 8px; }
+    .detail b { font-size: 0.95rem; } .kind { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: #8a7857; margin-left: 0.3rem; }
     @media (max-width: 620px) {
       .cols { grid-template-columns: 1fr; gap: 0.6rem; }
       ol { grid-template-columns: repeat(5, 1fr); }
-      .slot { min-height: 2.4rem; padding: 0.2rem; align-items: center; }
-      .name { font-size: 0.7rem; text-align: center; } .note, .hint { display: none; }
+      .slot { min-height: 2.6rem; padding: 0.2rem; justify-content: center; }
+      .slot img { width: 2rem; height: 2rem; } .name, .tier, .hint { display: none; }
     }
   `,
 })
 export class InventoryComponent {
-  readonly perks = input<readonly (InventorySlot | null)[]>([]);
-  readonly items = input<readonly (InventorySlot | null)[]>([]);
-  readonly curses = input<readonly (InventorySlot | null)[]>([]);
+  readonly perks = input<readonly (ItemDef | null)[]>([]);
+  readonly items = input<readonly (ItemDef | null)[]>([]);
+  readonly curses = input<readonly (ItemDef | null)[]>([]);
+  /** Ids of items that are broken right now. */
+  readonly broken = input<readonly string[]>([]);
   readonly close = output<void>();
 
+  protected readonly hover = signal<ItemDef | null>(null);
   protected readonly columns = COLUMNS;
   protected readonly max = INVENTORY_SLOTS;
   protected readonly slotNumbers: readonly number[] = Array.from({ length: INVENTORY_SLOTS }, (_, i) => i);
+  protected readonly total = computed(() => this.countOf('perks') + this.countOf('items') + this.countOf('curses'));
 
-  private listOf(key: Column['key']): readonly (InventorySlot | null)[] {
+  private listOf(key: Column['key']): readonly (ItemDef | null)[] {
     return key === 'perks' ? this.perks() : key === 'items' ? this.items() : this.curses();
   }
-  protected slotOf(key: Column['key'], n: number): InventorySlot | null {
+  protected slotOf(key: Column['key'], n: number): ItemDef | null {
     return this.listOf(key)[n] ?? null;
   }
   protected countOf(key: Column['key']): number {
     return this.listOf(key).slice(0, INVENTORY_SLOTS).filter((s) => s !== null).length;
+  }
+  protected tierColor(it: ItemDef): string {
+    return TIERS[it.tier].color;
+  }
+  protected tierLabel(it: ItemDef): string {
+    return TIERS[it.tier].label;
+  }
+  protected isBroken(it: ItemDef): boolean {
+    return this.broken().includes(it.id);
   }
 }
