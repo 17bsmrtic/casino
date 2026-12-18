@@ -46,10 +46,53 @@ export const KILL_TIMELINE = {
   holster: 6400,
 } as const;
 
+/** Blinds of the headless/cash helpers and the engine's defaults. The tournament uses BLIND_LEVELS. */
 export const SMALL_BLIND = 1;
 export const BIG_BLIND = 2;
-export const MIN_BUY_IN = 50;
-export const MAX_BUY_IN = 200;
+
+/* ---------------------------------------------------------------------- */
+/*  Tournament rules                                                       */
+/* ---------------------------------------------------------------------- */
+
+/** What the player pays (from the wallet) to sit down. Every character starts with STARTING_STACK. */
+export const ENTRY_FEE = 200;
+export const STARTING_STACK = 200;
+export const ENTRANTS = 5;
+/** Total chips in play for the whole tournament (never changes: conservation is tested). */
+export const PRIZE_POOL = ENTRY_FEE * ENTRANTS;
+/** Prize for 1st, 2nd... place. Sums to PRIZE_POOL. Everybody else gets 0. Quitting forfeits any prize. */
+export const PRIZES: readonly number[] = [700, 300];
+export const prizeFor = (place: number): number => PRIZES[place - 1] ?? 0;
+
+/** A blind level lasts this long (milliseconds of game time; the clock is frozen during a kill and while nobody is playing). */
+export const BLIND_LEVEL_MS = 120_000;
+export interface BlindLevel {
+  level: number;
+  small: number;
+  big: number;
+}
+/** No antes. The last level is a sudden-death hyper level (500/1000) that keeps the tournament finite. */
+export const BLIND_LEVELS: readonly BlindLevel[] = [
+  { level: 1, small: 2, big: 4 },
+  { level: 2, small: 4, big: 8 },
+  { level: 3, small: 5, big: 10 },
+  { level: 4, small: 8, big: 16 },
+  { level: 5, small: 10, big: 20 },
+  { level: 6, small: 15, big: 30 },
+  { level: 7, small: 20, big: 40 },
+  { level: 8, small: 25, big: 50 },
+  { level: 9, small: 30, big: 60 },
+  { level: 10, small: 40, big: 80 },
+  { level: 11, small: 50, big: 100 },
+  { level: 12, small: 60, big: 120 },
+  { level: 13, small: 80, big: 160 },
+  { level: 14, small: 100, big: 200 },
+  { level: 15, small: 150, big: 300 },
+  { level: 16, small: 200, big: 400 },
+  { level: 17, small: 300, big: 600 },
+  { level: 18, small: 500, big: 1000 },
+];
+export const blindLevelOf = (n: number): BlindLevel => BLIND_LEVELS[Math.max(1, Math.min(BLIND_LEVELS.length, Math.floor(n))) - 1];
 
 export type Street = 'preflop' | 'flop' | 'turn' | 'river';
 
@@ -131,6 +174,30 @@ export interface DecisionContext {
   wasAggressorLastStreet: boolean;
   /** A random number generator in [0,1) the AI should use for all its randomness. */
   rng: () => number;
+  /** Tournament situation; undefined in the headless cash helpers. */
+  tournament?: TournamentContext;
+}
+
+/** What an AI may know about the tournament when it acts (blinds themselves are in smallBlind / bigBlind). */
+export interface TournamentContext {
+  level: number;
+  /** Players still in the tournament (not eliminated, not shot), including me. */
+  playersLeft: number;
+  /** How many places pay (PRIZES.length). */
+  paidPlaces: number;
+  /** Average stack of the players still in (chips at the table, behind + this hand's bets of everybody). */
+  avgStack: number;
+  largestStack: number;
+  /** 1 = chip leader among the players still in. */
+  myRank: number;
+  /** Everybody still in with their stack at the start of this hand (me included), largest first. */
+  stacks: Array<{ seat: SeatId; stack: number }>;
+  msToNextLevel: number;
+  /** Big blind of the next level, or null on the last level. */
+  nextBigBlind: number | null;
+  headsUp: boolean;
+  /** Only ever true for the Tilt Monster's own context: the bar is full but heads-up has no bullets, so he goes berserk. */
+  berserk?: boolean;
 }
 
 export interface PokerAI {
@@ -144,7 +211,8 @@ export interface PokerAI {
 /*  What the game tells the UI / 3D scene                                  */
 /* ---------------------------------------------------------------------- */
 
-export type Phase = 'away' | 'buyin' | 'dealing' | 'betting' | 'showdown' | 'between' | 'busted' | 'shooting';
+/** 'away': nobody plays (before sitDown / after standUp). 'finished': the tournament is over for the human (won, busted or shot); sitDown() starts a new one. */
+export type Phase = 'away' | 'dealing' | 'betting' | 'showdown' | 'between' | 'shooting' | 'finished';
 
 export interface SeatState {
   seat: SeatId;
@@ -164,8 +232,37 @@ export interface SeatState {
   thinking: boolean;
   /** Short caption of what this seat last did this hand, e.g. "Raise 12", "Fold", "Check". */
   lastAction: string;
-  /** Shot dead by the Tilt Monster. Dead seats never play again until the human stands up and sits down again. true from the moment the shot is fired (see `shot`). */
+  /** Shot dead by the Tilt Monster (implies `out`). true from the moment the shot is fired (see `shot`) until a new tournament starts. */
   dead: boolean;
+  /** Eliminated from the tournament (busted or shot). Out seats hold no chips, take no part in hands and leave the table. */
+  out: boolean;
+  /** Final place (1 = winner) once `out`, and 1 for the winner when the tournament is over; otherwise null. */
+  place: number | null;
+}
+
+export type EliminationKind = 'bust' | 'shot' | 'quit';
+
+export interface TournamentState {
+  level: number;
+  small: number;
+  big: number;
+  /** The next level, or null on the last one. */
+  next: BlindLevel | null;
+  levelMs: number;
+  /** Milliseconds left in this level at the moment of the snapshot (frozen while `paused`). 0 on the last level. */
+  remainingMs: number;
+  /** Wall-clock (`now()`) time at which the level ends, or null while paused / on the last level. The HUD counts down locally from this. */
+  levelEndsAt: number | null;
+  paused: boolean;
+  playersLeft: number;
+  entrants: number;
+  entryFee: number;
+  prizes: readonly number[];
+  prizePool: number;
+  /** Two players left: no shots, the Tilt Monster goes berserk instead. */
+  headsUp: boolean;
+  /** The human's final place once he is out of the tournament (or won it), else null. */
+  humanPlace: number | null;
 }
 
 export interface PokerSnapshot {
@@ -188,6 +285,9 @@ export interface PokerSnapshot {
   tilt: number;
   /** Who the Tilt Monster is currently angriest at (who last raised his bar), or null. */
   tiltTarget: SeatId | null;
+  /** The bar is full but it is heads-up: no bullets, he plays like a maniac instead. */
+  tiltBerserk: boolean;
+  tournament: TournamentState;
 }
 
 export interface ShowdownResult {
@@ -212,8 +312,18 @@ export interface PokerEvents {
   dealt(button: SeatId, handNumber: number): void;
   /** The hand ended. `showdown` is empty when everyone else folded. */
   handComplete(winners: Array<{ seat: SeatId; won: number }>, showdown: ShowdownResult[]): void;
-  /** The human ran out of chips and can rebuy or stand up. */
-  busted(): void;
+  /**
+   * A player left the tournament. `how`: 'bust' (lost his last chips: fired when the hand's result has been shown, the seat then leaves the table),
+   * 'shot' (fired together with `shot`; the victim's chips are looted by the Tilt Monster later, see `loot`), 'quit' (human stood up; not emitted, standUp() just returns).
+   * `place` 1 = winner (the winner is NOT announced here: see tournamentOver). `prize` is what the place pays (0 for the human who quit or got shot).
+   */
+  eliminated(seat: SeatId, place: number, prize: number, how: EliminationKind): void;
+  /** A blind level starts (also level 1 right after sitDown). Fired just before the hand it applies to is dealt. */
+  blinds(level: BlindLevel, next: BlindLevel | null): void;
+  /** The Tilt Monster takes the shot victim's whole stack. Fired at KILL_TIMELINE.down after `shot`; snapshots from then on show the moved chips. */
+  loot(shooter: SeatId, victim: SeatId, amount: number): void;
+  /** The tournament is over for the human: he won, busted out, or was shot. Fired exactly once per tournament (never on standUp). The wallet is credited by the UI from `humanPrize`. */
+  tournamentOver(result: TournamentResult): void;
   /** The Tilt Monster's bar changed. `level` is the new value 0..1, `delta` the change (negative = he calmed down), `cause` who/what moved it (null = time passing), `reason` a short caption, e.g. "Beaten by You". */
   tilt(level: number, delta: number, cause: SeatId | null, reason: string): void;
   /** The kill sequence starts now (see KILL_TIMELINE). The game is frozen for `durationMs` (= KILL_MS). The victim's snapshot seat is already `dead`. */
@@ -222,27 +332,42 @@ export interface PokerEvents {
   playerKilled(): void;
 }
 
+export interface StandingRow {
+  seat: SeatId;
+  place: number;
+  prize: number;
+  how: EliminationKind | 'winner' | 'alive';
+}
+export interface TournamentResult {
+  /** Best place first. 'alive' rows (players still in when the human went out) are ranked by chip count and `prize` is 0 for them. */
+  standings: StandingRow[];
+  humanPlace: number;
+  /** Chips to credit to the wallet (0 unless the human finished in a paid place by busting out as 2nd or by winning). */
+  humanPrize: number;
+  humanHow: EliminationKind | 'winner';
+  winner: SeatId | null;
+  handsPlayed: number;
+}
+
 /* ---------------------------------------------------------------------- */
 /*  The game object the HUD and the 3D scene talk to                      */
 /* ---------------------------------------------------------------------- */
 
 export interface IPokerGame {
-  readonly minBuyIn: number;
-  readonly maxBuyIn: number;
+  /** The wallet cost of a tournament (ENTRY_FEE); the caller takes it out of the wallet before sitDown(). */
+  readonly entryFee: number;
   /** Latest snapshot (same object shape as the `snapshot` event). */
   getSnapshot(): PokerSnapshot;
   /**
-   * The human takes the empty chair with `buyIn` chips (the caller has already taken them out of the wallet).
-   * The game then deals the first hand. Throws if buyIn is outside [minBuyIn, maxBuyIn].
+   * Starts a new tournament: the human takes the chair, all five start with STARTING_STACK, level 1 begins, the first hand is dealt.
+   * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
-  sitDown(buyIn: number): void;
+  sitDown(): void;
   /** Only valid while snapshot.toAct === 'player'. Illegal actions are repaired (e.g. a short raise becomes a call). */
   playerAct(action: PlayerAction): void;
-  /** After busting (phase 'busted') the human can buy back in; same limits as sitDown. */
-  rebuy(buyIn: number): void;
   /**
-   * The human leaves the table. A hand in progress is folded. Returns the chips that go back to the wallet
-   * (the stack, not counting chips already committed to the pot).
+   * The human leaves the tournament and the table: a hand in progress is folded, the buy-in is forfeit (no prize, no events except a snapshot).
+   * Always returns 0 (kept for the old cash-out call sites). Safe in every phase, including 'finished' and 'away'.
    */
   standUp(): number;
   dispose(): void;

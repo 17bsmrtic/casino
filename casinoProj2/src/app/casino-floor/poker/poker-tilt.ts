@@ -1,6 +1,9 @@
 /**
  * The Tilt Monster's anger bar as a pure model (no timers, no Angular / Three). The game feeds it from hand results and
  * actions; it only knows numbers and seats, so it is fully unit-testable.
+ *
+ * Tournament rules that live in the game, not here: no bullets heads-up (a full bar stays full: `full`), and the desperation shot
+ * (the game raises the bar with `add(1, winner, "Busted by X")` and names the victim itself instead of using resolveVictim).
  */
 import { SeatId, TILT_SEAT } from './poker-types';
 
@@ -78,6 +81,11 @@ export class TiltMeter {
   get target(): SeatId | null { return this._target; }
   /** The bar has been full and the kill has not happened yet. */
   get pending(): boolean { return this._pending; }
+  /**
+   * The bar is full right now. Heads-up this is "berserk": there are no bullets for two players, so the bar simply stays full
+   * (calm() is locked while it is full) and the monster plays like a maniac instead of aiming.
+   */
+  get full(): boolean { return this._level >= 1; }
   /** The seat responsible for the crossing delta (may be tilt himself / null / dead: use resolveVictim). */
   get pendingCause(): SeatId | null { return this._pending ? this.crossingCause : null; }
 

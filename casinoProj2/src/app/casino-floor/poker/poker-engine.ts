@@ -61,6 +61,8 @@ export class HandEngine {
   private _street: Street = 'preflop';
   private currentBet = 0;
   private lastRaiseSize = BIG_BLIND;
+  private readonly sbAmt: number;
+  private readonly bbAmt: number;
   private fullRaises = 0;
   private _raisesThisStreet = 0;
   private lastAggr: SeatId | null = null;
@@ -78,7 +80,17 @@ export class HandEngine {
    * `deckOverride` (tests only): cards in dealing order - one card at a time starting left of the button for two rounds,
    * then the 5 board cards.
    */
-  constructor(players: Array<{ seat: SeatId; stack: number }>, buttonSeat: SeatId, private rng: () => number = Math.random, private deckOverride?: Card[]) {
+  constructor(
+    players: Array<{ seat: SeatId; stack: number }>,
+    buttonSeat: SeatId,
+    private rng: () => number = Math.random,
+    private deckOverride?: Card[],
+    /** The blinds of this hand (the tournament raises them between hands). Defaults to the cash 1/2. */
+    blinds: { small: number; big: number } = { small: SMALL_BLIND, big: BIG_BLIND },
+  ) {
+    this.sbAmt = Math.max(1, Math.floor(blinds.small));
+    this.bbAmt = Math.max(this.sbAmt, Math.floor(blinds.big));
+    this.lastRaiseSize = this.bbAmt;
     const sorted = players
       .filter(x => x.stack > 0)
       .slice()
@@ -145,8 +157,8 @@ export class HandEngine {
     for (let r = 0; r < 2; r++) for (let k = 1; k <= n; k++) first[(this.btn + k) % n].push(deck.pop()!);
     this.p.forEach((q, i) => { q.hole = [first[i][0], first[i][1]]; });
     this.board5 = [deck.pop()!, deck.pop()!, deck.pop()!, deck.pop()!, deck.pop()!];
-    this.post(sb, SMALL_BLIND, 'sb');
-    this.post(bb, BIG_BLIND, 'bb');
+    this.post(sb, this.sbAmt, 'sb');
+    this.post(bb, this.bbAmt, 'bb');
     this.toActIdx = this.findNext(n === 2 ? this.btn : (bb + 1) % n);
     if (this.toActIdx < 0) this._roundComplete = true;
   }
@@ -257,7 +269,7 @@ export class HandEngine {
     if (this._street === 'river') { this.resolve(); return null; }
     for (const q of this.p) { q.bet = 0; q.acted = false; q.raiseSeen = 0; }
     this.currentBet = 0;
-    this.lastRaiseSize = BIG_BLIND;
+    this.lastRaiseSize = this.bbAmt;
     this.fullRaises = 0;
     this._raisesThisStreet = 0;
     this.prevAggr = this.lastAggr;
@@ -390,8 +402,8 @@ export class HandEngine {
       myBet: q.bet,
       currentBet: this.currentBet,
       legal: this.legalActions(seat),
-      smallBlind: SMALL_BLIND,
-      bigBlind: BIG_BLIND,
+      smallBlind: this.sbAmt,
+      bigBlind: this.bbAmt,
       position: this.positionOf(seat),
       playersInHand: this.live().length,
       playersYetToAct: yet,

@@ -1,99 +1,300 @@
 :host {
-  --carpet: #2b1618;
-  --felt: #14513b;
-  --felt-deep: #0e3a2a;
-  --rail: #3a2418;
-  --brass: #d2a94f;
-  --ivory: #faf6ec;
-  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --ink: #07060a;
+  --ivory: #efe8d8;
+  --blood: #b3261e;
+  --gold: #d3ad5e;
+  --display: 'Bebas Neue', 'Oswald', Impact, 'Haettenschweiler', 'Arial Narrow Bold', 'Arial Narrow', sans-serif;
 
   display: block;
   min-height: 100dvh;
-  background: var(--carpet);
+  background: var(--ink);
   color: var(--ivory);
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
-.lobby {
-  max-width: 64rem;
-  margin: 0 auto;
-  padding: 2rem clamp(0.75rem, 3vw, 2rem) 3rem;
+.title-screen {
+  position: relative;
+  min-height: 100dvh;
+  overflow: hidden;
+  isolation: isolate;
 }
 
-.intro h1 {
-  margin: 0;
-  font: 600 clamp(2rem, 6vw, 3rem) var(--serif);
-  color: var(--brass);
-}
-
-.intro p {
-  margin: 0.4rem 0 2rem;
-  font-size: 1.1rem;
-  opacity: 0.85;
-}
-
-.games {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
-  gap: 1.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.game {
-  display: grid;
-  gap: 0.35rem;
+/* ---------- backdrop ---------- */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -4;
+  width: 100%;
   height: 100%;
+  object-fit: cover;
+  object-position: 72% 50%;
+  transform-origin: 72% 40%;
+  animation: drift 24s ease-in-out infinite alternate;
+}
+
+/* the monster's anger: a slow red pulse over his side of the frame */
+.rage {
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  background: radial-gradient(ellipse 34% 46% at 72% 36%, rgba(255, 36, 12, 0.34), rgba(255, 36, 12, 0) 70%);
+  mix-blend-mode: screen;
+  animation: seethe 2.6s ease-in-out infinite;
+}
+
+/* darken the left for the lettering, plus a vignette */
+.shade {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background:
+    linear-gradient(90deg, rgba(5, 4, 8, 0.94) 0%, rgba(5, 4, 8, 0.72) 26%, rgba(5, 4, 8, 0.2) 52%, rgba(5, 4, 8, 0) 70%),
+    linear-gradient(0deg, rgba(5, 4, 8, 0.78) 0%, rgba(5, 4, 8, 0) 28%),
+    radial-gradient(ellipse at 60% 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.62) 100%);
+}
+
+.grain {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.09;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+.defs {
+  position: absolute;
+}
+
+/* ---------- content ---------- */
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 100dvh;
   box-sizing: border-box;
-  padding: 1.5rem;
-  border: 10px solid var(--rail);
-  border-radius: 1.25rem;
-  background: radial-gradient(ellipse at 50% 30%, #1b6a4c 0%, var(--felt) 55%, var(--felt-deep) 100%);
-  box-shadow:
-    inset 0 0 0 2px rgba(210, 169, 79, 0.5),
-    0 10px 24px rgba(0, 0, 0, 0.4);
-  color: inherit;
-  text-decoration: none;
-  transition:
-    transform 0.15s,
-    box-shadow 0.15s;
+  padding: clamp(1.5rem, 5vw, 5.5rem);
+  padding-bottom: clamp(3rem, 9vh, 6rem);
+  max-width: min(46rem, 100%);
 }
 
-.game:hover {
-  transform: translateY(-3px);
-  box-shadow:
-    inset 0 0 0 2px var(--brass),
-    0 14px 28px rgba(0, 0, 0, 0.45);
+.logo {
+  margin: 0;
+  font: 400 clamp(4.2rem, 11.5vw, 10.5rem) / 0.86 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
-.game:focus-visible {
-  outline: 3px solid var(--ivory);
-  outline-offset: 4px;
+.word {
+  display: block;
+  filter: url(#grit);
 }
 
-.emblem {
-  font: 400 4rem/1 var(--serif);
+.casino {
   color: var(--ivory);
+  text-shadow: 0 0.04em 0 rgba(0, 0, 0, 0.5);
 }
 
-.name {
-  font: 600 1.5rem var(--serif);
-  color: var(--brass);
+.chaos {
+  color: var(--blood);
+  letter-spacing: 0.1em;
+  margin-top: 0.06em;
 }
 
-.desc {
-  font-size: 0.95rem;
-  line-height: 1.4;
-  opacity: 0.85;
+.tag {
+  margin: clamp(1rem, 2.4vh, 1.6rem) 0 0;
+  font: 400 clamp(0.8rem, 1.2vw, 1.05rem) / 1.3 var(--display);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(239, 232, 216, 0.74);
+  text-wrap: balance;
+}
+
+.tag .dot {
+  margin: 0 0.5em;
+  color: var(--blood);
+}
+
+.actions {
+  margin-top: clamp(2.5rem, 10vh, 6rem);
+}
+
+/* ---------- start button: a sprawl of spades (royal flush) ---------- */
+.start {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 25em;
+  max-width: 100%;
+  height: 9.2em;
+  font-size: 1.32rem;
+  color: #130d08;
+  text-decoration: none;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.55));
+}
+
+.spread {
+  position: absolute;
+  inset: 0;
+}
+
+.card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 5.1em;
+  height: 7.1em;
+  box-sizing: border-box;
+  border-radius: 0.5em;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.85), rgba(0, 0, 0, 0) 55%),
+    #eee6d3;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  box-shadow:
+    0 0.2em 0.55em rgba(0, 0, 0, 0.5),
+    inset 0 0 0 0.2em #f6f0e2;
+  color: #17110c;
+  transform: translate(var(--x), var(--y)) rotate(var(--r));
+  transition:
+    transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.25),
+    box-shadow 0.2s ease;
+}
+
+/* corner index */
+.card::before {
+  content: attr(data-r) '\A' attr(data-s);
+  position: absolute;
+  top: 0.35em;
+  left: 0.42em;
+  white-space: pre;
+  text-align: center;
+  font: 700 1.25em / 1 Georgia, 'Times New Roman', serif;
+}
+
+/* big centre pip */
+.card::after {
+  content: attr(data-s);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 400 3.3em / 1 Georgia, 'Times New Roman', serif;
+  opacity: 0.13;
+}
+
+.start:hover .card,
+.start:focus-visible .card {
+  transform: translate(calc(var(--x) * 1.05), calc(var(--y) - 0.55em)) rotate(calc(var(--r) * 1.45));
+  box-shadow:
+    0 0.45em 0.9em rgba(0, 0, 0, 0.55),
+    inset 0 0 0 0.2em #f6f0e2;
+}
+
+.start:active .card {
+  transform: translate(var(--x), var(--y)) rotate(var(--r));
+}
+
+.label {
+  position: relative;
+  z-index: 1;
+  font: 400 2.25em / 1 var(--display);
+  letter-spacing: 0.2em;
+  padding-left: 0.2em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #110b06;
+  text-shadow:
+    0 0 0.05em #f7f1e3,
+    0 0 0.12em #f7f1e3,
+    0 0 0.32em rgba(247, 241, 227, 0.85);
+  transition: transform 0.16s ease;
+}
+
+.start:hover .label,
+.start:focus-visible .label {
+  transform: scale(1.04);
+}
+
+.start:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 0.6em;
+  border-radius: 0.8em;
+}
+
+.hint {
+  position: absolute;
+  left: clamp(1.5rem, 5vw, 5.5rem);
+  bottom: clamp(1rem, 3vh, 2rem);
+  margin: 0;
+  font: 400 0.9rem / 1 var(--display);
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: rgba(239, 232, 216, 0.4);
+}
+
+/* ---------- motion ---------- */
+@keyframes drift {
+  from {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.07) translate3d(-0.8%, -0.6%, 0);
+  }
+}
+
+@keyframes seethe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  45% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.7;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .game {
-    transition: none;
+  .backdrop,
+  .rage {
+    animation: none;
   }
 
-  .game:hover {
-    transform: none;
+  .card,
+  .label {
+    transition: none;
+  }
+}
+
+/* ---------- small screens: lettering on top, monster underneath ---------- */
+@media (max-width: 700px) {
+  .backdrop {
+    object-position: 74% 50%;
+  }
+
+  .shade {
+    background:
+      linear-gradient(180deg, rgba(5, 4, 8, 0.9) 0%, rgba(5, 4, 8, 0.55) 45%, rgba(5, 4, 8, 0.25) 70%, rgba(5, 4, 8, 0.8) 100%),
+      radial-gradient(ellipse at 60% 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.55) 100%);
+  }
+
+  .hero {
+    justify-content: space-between;
+    padding-top: clamp(2rem, 9vh, 4rem);
+  }
+
+  .actions {
+    margin-top: 2rem;
+  }
+
+  .start {
+    font-size: 0.82rem;
+  }
+
+  .hint {
+    display: none;
   }
 }

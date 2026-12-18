@@ -21,8 +21,8 @@ const SPOT_W = 0.0135;
 const BEVEL = 0.0012;
 const SEGMENTS = 48;
 const BEVEL_STEPS = 4;
-/** max instances per denomination (500 is the only unbounded one after greedy change-making). */
-const CAPACITY = [400, 80, 80, 80, 80];
+/** max instances per denomination (a pile never holds more than a dozen of one kind for amounts up to the 1000 prize pool; the rest is head room). */
+const CAPACITY = [100, 100, 100, 100, 100, 100];
 
 interface DenomStyle {
   base: string;
@@ -34,12 +34,16 @@ interface DenomStyle {
 }
 
 const STYLES: DenomStyle[] = [
-  { base: '#5a2a8f', spot: '#f2eef8', spot2: '#f2eef8', inner: '#7b46b0', text: '#ffffff', ring: '#e9ddf5' }, // 500
-  { base: '#16161a', spot: '#f1efe6', spot2: '#d4af37', inner: '#2e2e36', text: '#e9cf80', ring: '#d4af37' }, // 100
-  { base: '#17794a', spot: '#f2f0e6', spot2: '#f2f0e6', inner: '#2e9a63', text: '#ffffff', ring: '#e8f1ea' }, // 25
-  { base: '#b3131f', spot: '#f4f1e6', spot2: '#f4f1e6', inner: '#d02d39', text: '#ffffff', ring: '#f4e3e0' }, // 5
-  { base: '#ece9de', spot: '#2a58b5', spot2: '#2a58b5', inner: '#faf8f0', text: '#2a58b5', ring: '#2a58b5' }, // 1
+  { base: '#e2a417', spot: '#fff4cf', spot2: '#7a4a05', inner: '#f3c53c', text: '#3b2200', ring: '#fff0b0' }, // 1000 (yellow)
+  { base: '#5a2a8f', spot: '#f2eef8', spot2: '#f2eef8', inner: '#7b46b0', text: '#ffffff', ring: '#e9ddf5' }, // 500 (purple)
+  { base: '#16161a', spot: '#f1efe6', spot2: '#d4af37', inner: '#2e2e36', text: '#e9cf80', ring: '#d4af37' }, // 100 (black)
+  { base: '#17794a', spot: '#f2f0e6', spot2: '#f2f0e6', inner: '#2e9a63', text: '#ffffff', ring: '#e8f1ea' }, // 25 (green)
+  { base: '#b3131f', spot: '#f4f1e6', spot2: '#f4f1e6', inner: '#d02d39', text: '#ffffff', ring: '#f4e3e0' }, // 5 (red)
+  { base: '#ece9de', spot: '#2a58b5', spot2: '#2a58b5', inner: '#faf8f0', text: '#2a58b5', ring: '#2a58b5' }, // 1 (white)
 ];
+
+/** What is printed on the chip face. */
+const chipLabel = (value: number): string => (value >= 1000 ? `${Math.floor(value / 1000)}K` : String(value));
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -306,7 +310,7 @@ export class ChipSet {
     this.geo = buildChipGeometry();
     for (let d = 0; d < DENOMS.length; d++) {
       const st = STYLES[d];
-      const face = new THREE.CanvasTexture(paintFace(st, String(DENOMS[d]), 512, d + 1));
+      const face = new THREE.CanvasTexture(paintFace(st, chipLabel(DENOMS[d]), 512, d + 1));
       const side = new THREE.CanvasTexture(paintSide(st, d + 1));
       for (const t of [face, side]) {
         t.colorSpace = THREE.SRGBColorSpace;
@@ -340,7 +344,7 @@ export class ChipSet {
   }
 }
 
-/** The pile's chips on the table: 5 InstancedMeshes (one per denomination), re-filled on set(). */
+/** The pile's chips on the table: one InstancedMesh per denomination, re-filled on set(). */
 export class ChipPile {
   readonly group = new THREE.Group();
   private readonly meshes: THREE.InstancedMesh[] = [];
@@ -351,6 +355,7 @@ export class ChipPile {
   private readonly euler = new THREE.Euler();
   private readonly pos = new THREE.Vector3();
   private readonly one = new THREE.Vector3(1, 1, 1);
+  private readonly counts: number[] = DENOMS.map(() => 0);
 
   constructor(
     set: ChipSet,
@@ -381,7 +386,8 @@ export class ChipPile {
     this._amount = v;
     this.cols = layoutColumns(v, this.layout, this.seed);
     const chips = layoutChips(v, this.layout, this.seed, this.cols);
-    const n = [0, 0, 0, 0, 0];
+    const n = this.counts;
+    n.fill(0);
     for (const c of chips) {
       const im = this.meshes[c.denom];
       if (n[c.denom] >= CAPACITY[c.denom]) continue;

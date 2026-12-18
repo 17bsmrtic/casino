@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   ActionRecord,
   Card,
+  EliminationKind,
   KILL_TIMELINE,
   PokerSnapshot,
   RANK_CHARS,
@@ -16,7 +17,7 @@ import {
   rankOf,
   suitOf,
 } from './poker/poker-types';
-import { CHIP_H, ChipCarry, ChipPile, ChipSet } from './poker/poker-chips';
+import { ChipCarry, ChipPile, ChipSet } from './poker/poker-chips';
 import type { ArmRig } from './poker/poker-arms';
 
 /**
@@ -44,7 +45,16 @@ const SCALE_HOLE = 1.25;
 const BOARD_SPACING = 0.15;
 const BOARD_Z = 0.05;
 
-const IDLE_STACK: Readonly<Record<SeatId, number>> = { pug: 120, tilt: 140, fox: 90, fish: 60, player: 0 };
+/** The decorative stacks of the quiet table: everybody starts a tournament with STARTING_STACK (200). */
+const IDLE_STACK: Readonly<Record<SeatId, number>> = { pug: 200, tilt: 200, fox: 200, fish: 200, player: 200 };
+/** What a busted AI mutters on his way out (bubble over his chair). The human has no bubble. */
+const BUST_LINE: Readonly<Record<SeatId, string>> = {
+  pug: "Bah! Beginner's luck...",
+  tilt: 'ARRRGH!!!',
+  fox: 'Easy come, easy go.',
+  fish: 'Glub... I am out!',
+  player: '',
+};
 const BUBBLE_Y: Readonly<Record<SeatId, number>> = { pug: 1.7, tilt: 2.4, fox: 2.2, fish: 1.75, player: 1.6 };
 /**
  * The little caption that floats beside the Tilt Monster's head when his meter moves ("+8%  beaten by You"): its height, and how far
@@ -122,10 +132,13 @@ interface Flight {
   delay: number;
   dur: number;
   started: boolean;
-  /** 'sweep' = bet pile into the pot; 'pay' = pot to a winner's stack. */
-  kind: 'sweep' | 'pay';
+  /** 'sweep' = bet pile into the pot; 'pay' = pot to a winner's stack; 'loot' = a shot victim's stack to the Tilt Monster's stack. */
+  kind: 'sweep' | 'pay' | 'loot';
   counted: boolean;
+  /** The seat whose pile receives the chips (sweep: the bettor; pay / loot: the winner / the looter). */
   seat: SeatId;
+  /** Loot only: the seat the chips leave. */
+  src?: SeatId;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -490,6 +503,13 @@ export class PokerTableView {
   private readonly dead: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
   /** Seconds since the shot event for the victim (-1 = nobody). The leftovers on the table vanish when the death is over. */
   private readonly deathClock: Record<SeatId, number> = { pug: -1, tilt: -1, fox: -1, fish: -1, player: -1 };
+  /** Busted (or shot) out of the tournament: no cards, no chips, no bubbles, no arms, no button, no glow until the next tournament. */
+  private readonly out: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  /** The `loot` event of this shot victim has arrived (otherwise his stack pile is cleared a moment after he is down). */
+  private readonly looted: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  private lastPhase = 'away';
+  /** The seat the active-seat glow sits at. */
+  private glowSeat: SeatId | null = null;
   private tilt = 0;
   private readonly flights: Flight[] = [];
   private readonly flightCarries: ChipCarry[] = [];
@@ -777,7 +797,7 @@ export class PokerTableView {
   onTilt(level: number, delta: number, _cause: SeatId | null, reason: string): void {
     this.tilt = clamp01(level);
     const pct = Math.round(delta * 100);
-    if (this.idle || this.dead.tilt || Math.abs(pct) < 2) return;
+    if (this.idle || this.dead.tilt || this.out.tilt || Math.abs(pct) < 2) return;
     const why = reason.length > 26 ? reason.slice(0, 25) + '...' : reason;
     this.tiltBubble.show(`${pct > 0 ? '+' : '-'}${Math.abs(pct)}%${why ? '  ' + why : ''}`, 2.8, pct > 0 ? BUBBLE_TILT_UP : BUBBLE_TILT_DOWN);
   }
@@ -791,6 +811,8 @@ export class PokerTableView {
     this.cancelSeat(shooter);
     this.cancelSeat(victim);
     this.dead[victim] = true;
+    this.out[victim] = true;
+    this.looted[victim] = false;
     this.deathClock[victim] = 0;
     this.think[victim].visible = false;
     this.bubbles[victim].hide();
@@ -835,20 +857,36 @@ export class PokerTableView {
         }
       }
       this.betPile[seat].group.scale.setScalar(Math.max(0.001, f));
-      this.stackPile[seat].group.scale.setScalar(Math.max(0.001, f));
       if (f <= 0.001) {
         this.hBet[seat] = 0;
         this.betPile[seat].set(0);
+      }
+    }
+    // the victim's stack is not lost: the Tilt Monster takes it when `loot` arrives (onLoot). Should that event never come, it vanishes
+    for (const seat of SEAT_ORDER) {
+      const c = this.deathClock[seat];
+      if (c < 0 || this.looted[seat]) continue;
+      const late = fadeStart + 1.2;
+      if (c < late || c > late + 0.6) continue;
+      const f = clamp01(1 - (c - late) / 0.45);
+      this.stackPile[seat].group.scale.setScalar(Math.max(0.001, f));
+      if (f <= 0.001) {
+        this.hStack[seat] = 0;
+        this.stackPile[seat].set(0);
       }
     }
   }
 
   /** Brings the 3D table in line with the game state. Safe to call after every snapshot. */
   applySnapshot(s: PokerSnapshot): void {
-    if (s.phase === 'away' || s.phase === 'buyin') {
+    if (s.phase === 'away') {
+      this.lastPhase = s.phase;
       if (!this.idle) this.showIdle();
       return;
     }
+    // a new tournament after a finished one (sitDown() in phase 'finished'): everything is restored before the first hand
+    if (this.lastPhase === 'finished' && s.phase !== 'finished' && !this.idle) this.showIdle();
+    this.lastPhase = s.phase;
     if (this.idle) {
       this.idle = false;
       this.clearCards();
@@ -866,6 +904,7 @@ export class PokerTableView {
       if (st.dead && !this.dead[st.seat]) {
         // shot dead (the `shot` event normally comes first, but never rely on it): whatever he was doing stops
         this.dead[st.seat] = true;
+        this.out[st.seat] = true;
         this.cancelSeat(st.seat);
         this.think[st.seat].visible = false;
         this.bubbles[st.seat].hide();
@@ -906,7 +945,7 @@ export class PokerTableView {
       if (!st) continue;
       order += this.syncHole(seat, st, order);
 
-      const thinking = st.thinking && !st.folded && !st.dead;
+      const thinking = st.thinking && !st.folded && !st.dead && !st.out;
       const dots = this.think[seat];
       if (thinking && !dots.visible) {
         this.bubbles[seat].hide();
@@ -915,15 +954,19 @@ export class PokerTableView {
       dots.visible = thinking;
     }
 
-    const bl = this.layout[s.button];
+    // the button always sits at a player who is still in (an out seat never gets it)
+    let btn: SeatId = s.button;
+    for (let j = 0; j < n && !this.isLive(s, btn); j++) btn = SEAT_ORDER[(SEAT_ORDER.indexOf(btn) + 1) % n];
+    const bl = this.layout[btn];
     this.btnX = bl.buttonX;
     this.btnZ = bl.buttonZ;
 
-    if (s.toAct && !this.dead[s.toAct]) {
+    if (s.toAct && !this.dead[s.toAct] && !this.out[s.toAct]) {
       const gl = this.layout[s.toAct];
       this.glow.position.x = gl.glowX;
       this.glow.position.z = gl.glowZ;
       this.glow.visible = true;
+      this.glowSeat = s.toAct;
     } else {
       this.glow.visible = false;
     }
@@ -937,7 +980,7 @@ export class PokerTableView {
 
   /** A seat acted: show the caption over that character. */
   onAction(seat: SeatId, record: ActionRecord, text: string): void {
-    if (this.dead[seat]) return;
+    if (this.dead[seat] || this.out[seat]) return;
     this.think[seat].visible = false;
     this.bubbles[seat].show(text, 2.5);
     if (this.idle) return;
@@ -956,7 +999,7 @@ export class PokerTableView {
     for (const sd of showdown) this.revealSeat(sd.seat, sd.hole);
     this.glow.visible = false;
     for (const w of winners) {
-      if (w.seat === 'player' || w.won <= 0 || this.dead[w.seat]) continue;
+      if (w.seat === 'player' || w.won <= 0 || this.dead[w.seat] || this.out[w.seat]) continue;
       let text = `Wins ${w.won}`;
       for (const sd of showdown) if (sd.seat === w.seat) text = `${sd.handName}! Wins ${w.won}`;
       this.think[w.seat].visible = false;
@@ -964,7 +1007,69 @@ export class PokerTableView {
     }
   }
 
-  /** Back to the quiet, decorative table. */
+  /**
+   * A player left the tournament (event `eliminated`). 'bust': the hand's result has just been shown; his cards go to the muck
+   * (the Tilt Monster throws them), his chips are gone (the snapshot says 0), the speech bubble gets his last words and the seat
+   * is out for good: no cards, no bets, no arm gestures, no button, no glow until the next tournament. The character's exit
+   * itself (reaction, then leaving the chair) is the scene's DeathSystem.bust(). 'shot': the victim is handled by onShot() already.
+   */
+  onEliminated(seat: SeatId, _place: number, _prize: number, how: EliminationKind): void {
+    if (this.idle) return;
+    if (how !== 'bust') {
+      this.out[seat] = true;
+      return;
+    }
+    if (this.out[seat]) return;
+    this.out[seat] = true;
+    this.cancelSeat(seat);
+    this.think[seat].visible = false;
+    if (this.glow.visible && this.glowSeat === seat) this.glow.visible = false;
+    const slots = this.hole[seat];
+    if (slots[0].shown && !slots[0].hideWhenDone) {
+      if (seat === 'tilt') this.throwCards(seat);
+      else this.muck(seat);
+    }
+    this.hBet[seat] = 0;
+    this.betPile[seat].set(0);
+    if (seat === 'tilt') this.tiltBubble.hide();
+    if (seat !== 'player') this.bubbles[seat].show(BUST_LINE[seat], 2.3);
+    else this.bubbles.player.hide();
+  }
+
+  /**
+   * The Tilt Monster takes a shot victim's whole stack (event `loot`, KILL_TIMELINE.down after the shot). The victim's pile shows
+   * exactly `amount` until the chips leave it, in up to four handfuls that slide over to the monster's stack; the monster's pile
+   * grows as each handful lands. The snapshots already hold the moved chips, so the piles are held back by hStack / stackPending
+   * and end up exactly at the snapshot's stacks.
+   */
+  onLoot(shooter: SeatId, victim: SeatId, amount: number): void {
+    if (this.idle || shooter === victim) return;
+    const total = Number.isFinite(amount) ? Math.max(0, Math.floor(amount)) : 0;
+    this.looted[victim] = true;
+    this.stackPile[victim].group.scale.setScalar(1);
+    if (total <= 0) return;
+    this.hStack[victim] = total;
+    this.stackPending[shooter] += total;
+    this.refreshPiles();
+    const parts = Math.max(1, Math.min(4, Math.ceil(total / 60)));
+    for (let i = 0; i < parts; i++) {
+      const chunk = Math.floor((total * (i + 1)) / parts) - Math.floor((total * i) / parts);
+      if (chunk <= 0) continue;
+      this.launch({
+        kind: 'loot',
+        seat: shooter,
+        src: victim,
+        amount: chunk,
+        counted: false,
+        from: this.stackPile[victim].group.position,
+        to: this.stackPile[shooter].group.position,
+        delay: 0.15 + i * 0.3,
+        dur: 0.8,
+      });
+    }
+  }
+
+  /** Back to the quiet, decorative table (also what a new tournament starts from: every seat is back in, alive and with its cards and chips cleared). */
   reset(): void {
     this.showIdle();
   }
@@ -1000,6 +1105,12 @@ export class PokerTableView {
       this.faceMats[card] = m;
     }
     return m;
+  }
+
+  /** True when the snapshot says this seat is still in the tournament. */
+  private isLive(s: PokerSnapshot, seat: SeatId): boolean {
+    const st = this.findSeat(s, seat);
+    return !!st && !st.out;
   }
 
   private findSeat(s: PokerSnapshot, seat: SeatId): SeatState | undefined {
@@ -1106,7 +1217,7 @@ export class PokerTableView {
   private syncHole(seat: SeatId, st: SeatState, order: number): number {
     const slots = this.hole[seat];
     const l = this.layout[seat];
-    if (st.dead) return 0; // a dead seat is dealt nothing (what lies there vanishes when the death is over)
+    if (st.dead || st.out) return 0; // a dead or eliminated seat is dealt nothing (what lies there vanishes when the death is over / he leaves)
     const present = !st.folded && (st.inHand || st.hole !== null);
     if (!present) {
       if (st.folded && slots[0].shown && !slots[0].hideWhenDone && this.gestures.get(seat)?.kind !== 'fold') this.muck(seat);
@@ -1174,6 +1285,30 @@ export class PokerTableView {
     }
   }
 
+
+  /** The Tilt Monster busts: he hurls his cards across the felt into the muck (a fast, high arc), spinning. */
+  private throwCards(seat: SeatId): void {
+    const slots = this.hole[seat];
+    for (let c = 0; c < 2; c++) {
+      const slot = slots[c];
+      this.put(
+        slot,
+        slot.card,
+        slot.faceUp,
+        this.deckX + 0.1 + c * 0.05,
+        this.TOP + 0.007 + c * 0.001,
+        this.deckZ + 0.02 + c * 0.04,
+        2.4 + c * 1.9,
+        SCALE_HOLE * 0.9,
+        true,
+        c * 0.06,
+        false,
+        0.55,
+        true,
+      );
+      slot.lift = 0.45; // put() sets the usual hop: thrown cards fly higher
+    }
+  }
 
   /* ---------------------------------------------------------------------- */
   /*  Characters' arms and the chips they push                              */
@@ -1341,16 +1476,22 @@ export class PokerTableView {
     });
   }
 
-  private launch(o: { kind: 'sweep' | 'pay'; seat: SeatId; amount: number; counted: boolean; from: THREE.Vector3; to: THREE.Vector3; delay: number; dur: number }): void {
+  private launch(o: { kind: 'sweep' | 'pay' | 'loot'; seat: SeatId; src?: SeatId; amount: number; counted: boolean; from: THREE.Vector3; to: THREE.Vector3; delay: number; dur: number }): void {
     const used = new Set(this.flights.map((f) => f.carry));
     const carry = this.flightCarries.find((c) => !used.has(c));
     if (!carry) {
-      if (o.kind === 'sweep') this.hBet[o.seat] = null;
-      else this.potAdjust -= o.amount;
+      this.leave(o);
       this.land({ ...o, carry: this.flightCarries[0], t: 0, started: true } as Flight);
       return;
     }
     this.flights.push({ ...o, carry, from: o.from.clone(), to: o.to.clone(), t: 0, started: false });
+  }
+
+  /** The chips of a flight leave their origin pile (the bet pile, the pot, or the looted stack). */
+  private leave(f: { kind: 'sweep' | 'pay' | 'loot'; seat: SeatId; src?: SeatId; amount: number }): void {
+    if (f.kind === 'sweep') this.hBet[f.seat] = null;
+    else if (f.kind === 'pay') this.potAdjust -= f.amount;
+    else if (f.src) this.hStack[f.src] = Math.max(0, (this.hStack[f.src] ?? 0) - f.amount);
   }
 
   private land(f: Flight): void {
@@ -1369,8 +1510,7 @@ export class PokerTableView {
       if (f.t < f.delay) continue;
       if (!f.started) {
         f.started = true;
-        if (f.kind === 'sweep') this.hBet[f.seat] = null;
-        else this.potAdjust -= f.amount;
+        this.leave(f);
         f.carry.set(f.amount);
         this.refreshPiles();
       }
@@ -1415,7 +1555,7 @@ export class PokerTableView {
 
   private stepGestures(dt: number): void {
     for (const g of this.gestures.values()) {
-      if (this.armBusy[g.seat] || this.dead[g.seat]) continue; // the arm belongs to the shot (or the dead): wait
+      if (this.armBusy[g.seat] || this.dead[g.seat] || this.out[g.seat]) continue; // the arm belongs to the shot (or the dead, or the one who left): wait
       if (this.stepGesture(g, dt)) {
         this.gestures.delete(g.seat);
         this.poseRest(g.seat);
@@ -1580,6 +1720,8 @@ export class PokerTableView {
     for (const seat of SEAT_ORDER) {
       const l = this.layout[seat];
       this.dead[seat] = false;
+      this.out[seat] = false;
+      this.looted[seat] = false;
       this.deathClock[seat] = -1;
       this.tStack[seat] = IDLE_STACK[seat];
       this.tBet[seat] = 0;
@@ -1607,6 +1749,8 @@ export class PokerTableView {
     }
     this.refreshPiles();
     this.glow.visible = false;
+    this.glowSeat = null;
+    this.lastPhase = 'away';
     const bl = this.layout.pug;
     this.btnX = bl.buttonX;
     this.btnZ = bl.buttonZ;

@@ -23,12 +23,21 @@ import type { ArmRig } from './poker-arms';
  * bounding box of the model, so the body lies ON the carpet whatever its exact size).
  * Orientation = Ry(yaw - side*ry) * Rz(-side*rz) * Rx(rx - th)   (rx > 0 leans forward; rz > 0 rolls towards `side`).
  *
+ * Tournament addition: BUST-OUT exits. When an AI loses its last chips (event `eliminated(..., 'bust')`) the scene calls
+ * DeathSystem.bust(seat): a short dejected reaction (pug: sighs and holds his face in his paw, shakes his head; fox: shrugs
+ * twice; fish: bulges his eyes and falls apart sobbing; the Tilt Monster: slams the table twice in a rage), then the
+ * character swivels away on his chair and shrinks to nothing on the seat (nothing can clip: it only gets smaller). The chair
+ * stays. reviveAll() brings everybody back for the next tournament.
+ *
  * Nothing allocates per frame. Driven by DeathSystem.update(dt) from the scene's own clock.
  */
 
 const REACT_S = (KILL_TIMELINE.fire - KILL_TIMELINE.aim) / 1000;
 /** Length of the fall clips (fire .. down). */
 export const FALL_S = (KILL_TIMELINE.down - KILL_TIMELINE.fire) / 1000;
+
+/** Length of the bust-out exit (reaction, swivel away, shrink). The game leaves ~2.2 s before the next hand. */
+export const BUST_S = 2.4;
 
 const FLOOR_Y = 0.014;
 const SEAT_Y = 0.545;
@@ -54,6 +63,8 @@ const CHANNELS = [
   'hs', // head scale (bulging eyes)
   'lift', // 0..1 floor correction applied
   'fade', 'vig', // camera death only: fade to black, red vignette
+  'spin', // bust-out: the chair and its rider swivel together about the chair's axis (rad)
+  'sc', // bust-out: uniform scale of the rider (1 = normal, 0 = gone)
 ] as const;
 type Ch = (typeof CHANNELS)[number];
 const NCH = CHANNELS.length;
@@ -78,6 +89,7 @@ interface Clip {
 function defaults(): Float32Array {
   const d = new Float32Array(NCH);
   d[IDX.hs] = 1;
+  d[IDX.sc] = 1;
   return d;
 }
 
@@ -280,11 +292,76 @@ function playerClips(): { react: Clip; fall: Clip } {
   return { react, fall };
 }
 
+/* ---- the bust-out clips (BUST_S seconds) -------------------------------- */
+
+/** The swivel away on the chair, then the shrink: the same tail for everybody (spin amount differs). */
+const SPIN_FROM = 1.45;
+const SPIN_TO = 1.95;
+const SHRINK_FROM = 1.95;
+
+/** Old Pug: a long sigh, his face in his paw, shakes his head "no", waves it all away, turns his back and is gone. */
+function pugBust(): Clip {
+  const init = defaults();
+  init[IDX.armw] = 1;
+  return buildClip(
+    [
+      { t: 0.3, e: E_IO, rx: 0.08, hx: 0.3, by: -0.012, trem: 0.3 }, // the sigh: shoulders drop
+      { t: 0.85, e: E_IO, rx: 0.3, hx: 0.7, by: -0.035, arm: 0.95, trem: 0.1 }, // his face in his paw
+      { t: 1.05, e: E_IO, hy: 0.3 }, // "no, no, no"
+      { t: 1.25, e: E_IO, hy: -0.3 },
+      { t: 1.45, e: E_IO, hy: 0.3 },
+      { t: SPIN_FROM, e: E_IO, hy: 0, rx: 0.1, hx: 0.25, by: -0.015, arm: 0.0 },
+      { t: SPIN_TO, e: E_IO, spin: 2.5, rx: 0.04, hx: 0.1 },
+      { t: SHRINK_FROM, e: E_LIN },
+      { t: BUST_S, e: E_IO, sc: 0, by: -0.05, spin: 2.9 },
+    ],
+    init,
+  );
+}
+
+/** The Fox: leans back, shrugs twice with his hand out, looks away ("whatever"), swivels off. */
+function foxBust(): Clip {
+  const init = defaults();
+  init[IDX.armw] = 1;
+  return buildClip(
+    [
+      { t: 0.2, e: E_IO, rx: -0.06, hx: -0.05, hz: 0.1 },
+      { t: 0.5, e: E_IO, by: 0.022, hz: 0.28, arm: 0.55, hx: -0.04 }, // shrug one: shoulders up, head tilted, hand out
+      { t: 0.75, e: E_IO, by: 0, arm: 0.35 },
+      { t: 1.0, e: E_IO, by: 0.022, hz: -0.22, arm: 0.6 }, // shrug two
+      { t: 1.3, e: E_IO, by: 0, hz: 0, arm: 0, rx: 0.03, hy: 0.5 }, // looks away, the hand drops
+      { t: SPIN_FROM, e: E_IO, hy: 0.4 },
+      { t: SPIN_TO, e: E_IO, spin: 2.7, hy: 0.1 },
+      { t: SHRINK_FROM, e: E_LIN },
+      { t: BUST_S, e: E_IO, sc: 0, by: -0.04, spin: 3.1 },
+    ],
+    init,
+  );
+}
+
+/** Little Fish: eyes bulge and the shaking gets worse, then he crumples and sobs, turns away and deflates. */
+function fishBust(): Clip {
+  const init = defaults();
+  init[IDX.trem] = 0.45;
+  return buildClip(
+    [
+      { t: 0.25, e: E_IMP, trem: 1.0, hs: 1.12, rx: -0.05, by: 0.01 },
+      { t: 0.6, e: E_IO, trem: 1.5, hs: 1.16, by: 0 },
+      { t: 1.0, e: E_IO, hs: 1.0, rx: 0.2, hx: 0.55, by: -0.04, trem: 1.2 },
+      { t: SPIN_FROM, e: E_IO, trem: 1.6, hy: 0.25, rx: 0.24 },
+      { t: SPIN_TO, e: E_IO, spin: -2.4, hy: 0, trem: 1.2 },
+      { t: SHRINK_FROM, e: E_LIN },
+      { t: BUST_S, e: E_IO, sc: 0, by: -0.05, spin: -2.8, trem: 0.6 },
+    ],
+    init,
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /*  One seat                                                                  */
 /* -------------------------------------------------------------------------- */
 
-type Phase = 0 | 1 | 2 | 3; // idle, reacting, falling, lying dead
+type Phase = 0 | 1 | 2 | 3 | 4 | 5; // idle, reacting, falling, lying dead, bust-out exit running, left the table
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -300,6 +377,7 @@ const tBox = new THREE.Box3();
 interface SeatSpec {
   react: Clip;
   fall: Clip;
+  bust: Clip;
   /** tremble: positional (m) and rotational (rad) amplitude per unit, and frequency (Hz) */
   trem: { pos: number; rot: number; hz: number };
 }
@@ -380,13 +458,37 @@ class SeatDeath {
     const lx = dx * this.c - dz * this.s;
     const lz = dx * this.s + dz * this.c;
     this.lookYaw = Math.max(-0.95, Math.min(0.95, Math.atan2(lx, lz) * 0.85));
+    this.saveHead();
+    this.armUpReady = false;
+  }
+
+  private saveHead(): void {
     if (this.head && !this.headSaved) {
       this.headRX = this.head.rotation.x;
       this.headRY = this.head.rotation.y;
       this.headRZ = this.head.rotation.z;
       this.headSaved = true;
     }
+  }
+
+  /** The bust-out exit begins (the character lost his last chips). */
+  startBust(): void {
+    if (this.phase !== 0) return;
+    this.phase = 4;
+    this.t = 0;
+    this.side = 1;
+    this.lookYaw = 0;
+    this.lift = 0;
+    this.armDone = false;
     this.armUpReady = false;
+    this.saveHead();
+    // the exit starts from the calm sitting pose: pose it once so the first frame has no jump
+    sample(this.spec.bust, 0, this.v);
+  }
+
+  /** True once the exit is over: he has left the table. */
+  get gone(): boolean {
+    return this.phase === 5;
   }
 
   /** The bullet hits. */
@@ -413,6 +515,8 @@ class SeatDeath {
     this.group.quaternion.setFromAxisAngle(Y_AXIS, this.yaw);
     this.chair.position.set(this.cx0, this.chairY0, this.cz0);
     this.chair.quaternion.setFromAxisAngle(Y_AXIS, this.yaw);
+    this.group.scale.setScalar(1);
+    this.group.visible = true;
     this.restoreHead();
     this.armDone = false;
     this.armUpReady = false;
@@ -442,9 +546,17 @@ class SeatDeath {
   }
 
   update(dt: number, time: number): void {
-    if (this.phase === 0 || this.phase === 3) return;
+    if (this.phase === 0 || this.phase === 3 || this.phase === 5) return;
     this.t += dt;
-    if (this.phase === 1) {
+    if (this.phase === 4) {
+      sample(this.spec.bust, Math.min(this.t, BUST_S), this.v);
+      if (this.t >= BUST_S) {
+        // he has left: nothing of him is drawn any more (the chair stays); reviveAll() brings him back
+        this.phase = 5;
+        this.group.visible = false;
+        return;
+      }
+    } else if (this.phase === 1) {
       sample(this.spec.react, Math.min(this.t, REACT_S), this.v);
     } else {
       if (this.t >= FALL_S) this.phase = 3;
@@ -470,8 +582,13 @@ class SeatDeath {
     const dy = rideY + v[IDX.cdy] + v[IDX.by] + this.lift * v[IDX.lift];
     const dz = rideZ + v[IDX.cdz] + v[IDX.bz];
     const g = this.group;
-    g.position.set(this.bx0 + dx * this.c + dz * this.s, this.by0 + dy, this.bz0 - dx * this.s + dz * this.c);
-    tq1.setFromAxisAngle(Y_AXIS, this.yaw - side * v[IDX.ry]);
+    // bust-out: chair and rider swivel together about the chair's axis (the rider sits HIP_Z behind it, so he moves round with it)
+    const spin = v[IDX.spin];
+    const hipX = spin !== 0 ? HIP_Z * (Math.sin(this.yaw + spin) - this.s) : 0;
+    const hipZ = spin !== 0 ? HIP_Z * (Math.cos(this.yaw + spin) - this.c) : 0;
+    g.position.set(this.bx0 + dx * this.c + dz * this.s + hipX, this.by0 + dy, this.bz0 - dx * this.s + dz * this.c + hipZ);
+    g.scale.setScalar(Math.max(0.0001, v[IDX.sc]));
+    tq1.setFromAxisAngle(Y_AXIS, this.yaw - side * v[IDX.ry] + spin);
     tq2.setFromAxisAngle(Z_AXIS, -side * v[IDX.rz]);
     tq3.setFromAxisAngle(X_AXIS, v[IDX.rx] - th);
     g.quaternion.copy(tq1).multiply(tq2).multiply(tq3);
@@ -482,7 +599,7 @@ class SeatDeath {
     const cdy = 0.2 * sn + v[IDX.cdy];
     const cdz = -0.2 * (1 - cs) + v[IDX.cdz];
     ch.position.set(this.cx0 + cdx * this.c + cdz * this.s, this.chairY0 + cdy, this.cz0 - cdx * this.s + cdz * this.c);
-    tq1.setFromAxisAngle(Y_AXIS, this.yaw + v[IDX.cry] * side);
+    tq1.setFromAxisAngle(Y_AXIS, this.yaw + v[IDX.cry] * side + spin);
     tq2.setFromAxisAngle(X_AXIS, -th);
     ch.quaternion.copy(tq1).multiply(tq2);
 
@@ -503,7 +620,7 @@ class SeatDeath {
     if (!rig || this.armDone) return;
     const v = this.v;
     const w = v[IDX.armw];
-    if (w <= 0.0005 && this.phase >= 2) {
+    if (w <= 0.0005 && (this.phase === 2 || this.phase === 3)) {
       rig.setPose(tv1.set(0, 0, 0), 0, 0);
       this.armDone = true;
       return;
@@ -521,6 +638,19 @@ class SeatDeath {
     }
     const a = Math.min(1, Math.max(0, v[IDX.arm]));
     tv1.set(tv2.x + (this.up.x - tv2.x) * a, tv2.y + (this.up.y - tv2.y) * a, tv2.z + (this.up.z - tv2.z) * a);
+    if (this.phase === 4) {
+      // the hand goes with the body while it swivels and shrinks (table-space target, pivot = the rider's origin)
+      const spin = v[IDX.spin];
+      const sc = v[IDX.sc];
+      if (spin !== 0 || sc !== 1) {
+        const gp = this.group.position;
+        const rx = tv1.x - gp.x;
+        const rz = tv1.z - gp.z;
+        const ca = Math.cos(spin);
+        const sa = Math.sin(spin);
+        tv1.set(gp.x + sc * (rx * ca + rz * sa), gp.y + sc * (tv1.y - gp.y), gp.z + sc * (-rx * sa + rz * ca));
+      }
+    }
     rig.setPose(tv1, Math.min(1, w), 0);
   }
 }
@@ -637,6 +767,99 @@ class PlayerDeath {
 }
 
 /* -------------------------------------------------------------------------- */
+/*  The Tilt Monster's bust-out (heads-up only)                               */
+/* -------------------------------------------------------------------------- */
+
+/** Raise of his fist above the rail (0..1) while he slams the table twice, seconds into the exit. */
+function slamLift(t: number): number {
+  if (t < 0.3) return ease(E_DEC, t / 0.3); // up
+  if (t < 0.4) return 1 - ease(E_ACC, (t - 0.3) / 0.1); // SLAM
+  if (t < 0.5) return 0.1 * ease(E_DEC, (t - 0.4) / 0.1); // bounce
+  if (t < 0.56) return 0.1 * (1 - ease(E_ACC, (t - 0.5) / 0.06));
+  if (t < 0.9) return ease(E_IO, (t - 0.56) / 0.34); // up again, slower, higher
+  if (t < 0.98) return 1 - ease(E_ACC, (t - 0.9) / 0.08); // SLAM
+  return 0;
+}
+
+const SLAM_HEIGHT = 0.42;
+
+/**
+ * The Tilt Monster busts: he cannot be shot, so there is no chair to topple. He roars (the scene shows his bubble, the view
+ * throws his cards), slams the rail twice with his fist, rocks back and forth in rage, then collapses in on himself in a cloud
+ * of his own steam and is gone. Only his own group (TiltCharacter.group) is moved: position dips, a pitch about the hips and the scale.
+ */
+class TiltBust {
+  phase: Phase = 0; // 0 idle, 4 exit running, 5 gone
+  private t = 0;
+  private rig: ArmRig | null = null;
+  private readonly x0: number;
+  private readonly y0: number;
+  private readonly z0: number;
+
+  constructor(
+    private readonly group: THREE.Group,
+    private readonly yaw: number,
+    private readonly rest: { get: RestProvider },
+  ) {
+    this.x0 = group.position.x;
+    this.y0 = group.position.y;
+    this.z0 = group.position.z;
+  }
+
+  setRig(r: ArmRig | null): void {
+    this.rig = r;
+  }
+
+  start(): void {
+    if (this.phase !== 0) return;
+    this.phase = 4;
+    this.t = 0;
+  }
+
+  revive(): void {
+    this.phase = 0;
+    this.t = 0;
+    const g = this.group;
+    g.visible = true;
+    g.scale.setScalar(1);
+    g.position.set(this.x0, this.y0, this.z0);
+    g.quaternion.setFromAxisAngle(Y_AXIS, this.yaw);
+  }
+
+  update(dt: number): void {
+    if (this.phase !== 4) return;
+    this.t += dt;
+    const t = this.t;
+    const g = this.group;
+    if (t >= BUST_S) {
+      this.phase = 5;
+      g.visible = false;
+      return;
+    }
+    // body: a rage-rocking pitch about the hips (back while the fist goes up, forward on the slams), dips on the impacts
+    const lift = slamLift(t);
+    const rock = -0.1 * lift + 0.07 * Math.sin(t * 9) * Math.max(0, 1 - t / 1.8);
+    const hit = t > 0.3 && t < 0.4 ? 0.02 : t > 0.9 && t < 0.98 ? 0.025 : 0;
+    const sc = t < SHRINK_FROM ? 1 : Math.max(0.0001, 1 - ease(E_IO, (t - SHRINK_FROM) / (BUST_S - SHRINK_FROM)));
+    g.position.set(this.x0, this.y0 - hit, this.z0);
+    g.scale.setScalar(sc);
+    tq1.setFromAxisAngle(Y_AXIS, this.yaw);
+    tq2.setFromAxisAngle(X_AXIS, rock);
+    g.quaternion.copy(tq1).multiply(tq2);
+
+    // arm: the fist from its resting place up above the rail and down onto it (the rest point is on the rail)
+    const rig = this.rig;
+    if (!rig || !this.rest.get('tilt', tv2)) return;
+    const fwd = 0.05 * lift;
+    tv1.set(tv2.x + Math.sin(this.yaw) * fwd, tv2.y + SLAM_HEIGHT * lift, tv2.z + Math.cos(this.yaw) * fwd);
+    if (sc < 1) {
+      tv1.set(g.position.x + sc * (tv1.x - g.position.x), g.position.y + sc * (tv1.y - g.position.y), g.position.z + sc * (tv1.z - g.position.z));
+    }
+    rig.setPose(tv1, 1, 0);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /*  The system                                                                */
 /* -------------------------------------------------------------------------- */
 
@@ -646,6 +869,7 @@ const SEATS: readonly DeathSeat[] = ['pug', 'fox', 'fish'];
 export class DeathSystem {
   private readonly seats: Partial<Record<DeathSeat, SeatDeath>> = {};
   private player: PlayerDeath | null = null;
+  private tiltBust: TiltBust | null = null;
   private time = 0;
   private restFn: RestProvider = () => false;
   private readonly rest = { get: (seat: SeatId, out: THREE.Vector3) => this.restFn(seat, out) };
@@ -664,7 +888,16 @@ export class DeathSystem {
   register(seat: DeathSeat, group: THREE.Group, chair: THREE.Group): void {
     const clips = seat === 'pug' ? pugClips() : seat === 'fox' ? foxClips() : fishClips();
     const trem = seat === 'fish' ? { pos: 0.004, rot: 0.03, hz: 38 } : seat === 'fox' ? { pos: 0.0015, rot: 0.02, hz: 9 } : { pos: 0.0008, rot: 0.03, hz: 5.5 };
-    this.seats[seat] = new SeatDeath(seat, group, chair, { react: clips.react, fall: clips.fall, trem }, this.rest);
+    const bust = seat === 'pug' ? pugBust() : seat === 'fox' ? foxBust() : fishBust();
+    this.seats[seat] = new SeatDeath(seat, group, chair, { react: clips.react, fall: clips.fall, bust, trem }, this.rest);
+  }
+
+  /**
+   * The Tilt Monster can never be shot, but he can bust (heads-up): his own group (TiltCharacter.group, his seat position) is
+   * animated by a small dedicated routine, see TiltBust. `yaw` is the group's facing.
+   */
+  registerTilt(group: THREE.Group, yaw: number): void {
+    this.tiltBust = new TiltBust(group, yaw, this.rest);
   }
 
   /** The human's chair and the camera eye in it (height, and metres behind the chair centre). */
@@ -676,13 +909,15 @@ export class DeathSystem {
     this.seats[seat]?.setHead(head);
   }
 
-  setRig(seat: DeathSeat, rig: ArmRig | null): void {
-    this.seats[seat]?.setRig(rig);
+  setRig(seat: DeathSeat | 'tilt', rig: ArmRig | null): void {
+    if (seat === 'tilt') this.tiltBust?.setRig(rig);
+    else this.seats[seat]?.setRig(rig);
   }
 
-  /** True from the moment the victim starts reacting until reviveAll(): idle animations of that seat must stand still. */
+  /** True from the moment the victim starts reacting (or the bust-out exit starts) until reviveAll(): idle animations of that seat must stand still. */
   busy(seat: SeatId): boolean {
     if (seat === 'player') return (this.player?.phase ?? 0) !== 0;
+    if (seat === 'tilt') return !!this.tiltBust && this.tiltBust.phase !== 0;
     const s = this.seats[seat as DeathSeat];
     return !!s && s.phase !== 0;
   }
@@ -691,7 +926,28 @@ export class DeathSystem {
   dead(seat: SeatId): boolean {
     if (seat === 'player') return (this.player?.phase ?? 0) >= 2;
     const s = this.seats[seat as DeathSeat];
-    return !!s && s.phase >= 2;
+    return !!s && (s.phase === 2 || s.phase === 3);
+  }
+
+  /** A busted AI starts his exit (dejected reaction, then he leaves the table). No effect for the human, or for somebody who is already dying / leaving. */
+  bust(seat: SeatId): void {
+    if (seat === 'player') return;
+    if (seat === 'tilt') this.tiltBust?.start();
+    else this.seats[seat as DeathSeat]?.startBust();
+  }
+
+  /** True once a busted character has left the table (not drawn any more) until reviveAll(). */
+  gone(seat: SeatId): boolean {
+    if (seat === 'player') return false;
+    if (seat === 'tilt') return !!this.tiltBust && this.tiltBust.phase === 5;
+    return !!this.seats[seat as DeathSeat]?.gone;
+  }
+
+  /** True while somebody's bust-out exit is running (his hand and body belong to the exit). */
+  busting(seat: SeatId): boolean {
+    if (seat === 'tilt') return !!this.tiltBust && this.tiltBust.phase === 4;
+    const s = this.seats[seat as DeathSeat];
+    return !!s && s.phase === 4;
   }
 
   /** The gun is aimed at `seat` (shooter chair in table-local coordinates): fear. */
@@ -711,12 +967,14 @@ export class DeathSystem {
   /** Everyone back on their chair, chairs upright (the human stood up, or the game starts again). */
   reviveAll(): void {
     for (let i = 0; i < SEATS.length; i++) this.seats[SEATS[i]]?.revive();
+    this.tiltBust?.revive();
     this.player?.revive();
   }
 
   update(dt: number): void {
     this.time += dt;
     for (let i = 0; i < SEATS.length; i++) this.seats[SEATS[i]]?.update(dt, this.time);
+    this.tiltBust?.update(dt);
     this.player?.update(dt);
   }
 

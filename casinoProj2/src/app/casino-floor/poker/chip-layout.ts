@@ -6,17 +6,55 @@
 
 export const CHIP_R = 0.036;
 export const CHIP_H = 0.0072;
-export const DENOMS = [500, 100, 25, 5, 1] as const;
+/**
+ * Chip values, highest first. Tournament scale (blinds 5/10 .. 500/1000, stacks 200 .. 1000):
+ * 1000 yellow, 500 purple, 100 black, 25 green, 5 red, 1 white (only needed for odd amounts left over by split pots).
+ */
+export const DENOMS = [1000, 500, 100, 25, 5, 1] as const;
 export type PileLayout = 'stack' | 'bet' | 'pot';
 
-/** Greedy change: counts per DENOMS entry; sum(counts[i]*DENOMS[i]) === floor(amount). */
+/** Index of the first denomination that may be the "main" one of a pile (the 1000 chip only shows from 3000 chips on). */
+const MAIN_MIN_COUNT = 3;
+/** The largest chip used for the bulk of a pile is the one that gives at least this many chips (so 200 is eight greens, not two blacks). */
+const KEEP_BEHIND = 2;
+
+/**
+ * Exact change in a natural-looking mix: counts per DENOMS entry with sum(counts[i] * DENOMS[i]) === floor(amount).
+ * The "main" denomination is the largest one that gives at least 3 chips (so a stack looks like a stack: 200 = 1 black + 4 green,
+ * 1000 = 1 purple + 5 black); when the main denomination would need many chips, some of them are exchanged for the next bigger
+ * chip; the remainder is plain greedy change below the main denomination (never more than 3 greens, 4 reds, 4 ones).
+ */
 export function breakdown(amount: number): number[] {
   let rest = Number.isFinite(amount) ? Math.max(0, Math.floor(amount)) : 0;
-  const out: number[] = [];
-  for (let i = 0; i < DENOMS.length; i++) {
-    const n = Math.floor(rest / DENOMS[i]);
-    out.push(n);
-    rest -= n * DENOMS[i];
+  const out: number[] = DENOMS.map(() => 0);
+  const last = DENOMS.length - 1;
+  // main denomination: not the 1-chip, the largest one with at least MAIN_MIN_COUNT chips (else the 5 chip when the amount has one)
+  let main = -1;
+  for (let i = 0; i < last; i++) {
+    if (Math.floor(rest / DENOMS[i]) >= MAIN_MIN_COUNT) {
+      main = i;
+      break;
+    }
+  }
+  if (main < 0) main = rest >= DENOMS[last - 1] ? last - 1 : last;
+  const total = Math.floor(rest / DENOMS[main]);
+  let n = total;
+  if (main > 0 && main < last) {
+    const ratio = DENOMS[main - 1] / DENOMS[main];
+    // small amounts are made of the fewest chips (25 = one green); bigger piles keep a few chips of the main denomination
+    const small = main === last - 1;
+    if (n >= (small ? ratio : ratio + MAIN_MIN_COUNT)) {
+      const up = Math.floor((n - (small ? 0 : KEEP_BEHIND)) / ratio);
+      out[main - 1] += up;
+      n -= up * ratio;
+    }
+  }
+  out[main] += n;
+  rest -= total * DENOMS[main];
+  for (let i = main + 1; i < DENOMS.length; i++) {
+    const c = Math.floor(rest / DENOMS[i]);
+    out[i] += c;
+    rest -= c * DENOMS[i];
   }
   return out;
 }
@@ -60,9 +98,9 @@ const PARAMS: Record<PileLayout, LayoutParams> = {
 };
 
 const GOLDEN = 2.399963229728653;
-/** centre-most slot first: 25, 5, 100, 1, 500 (indexed by DENOMS index) */
-const RANK = [4, 2, 0, 1, 3];
-const STACK_DX = 0.08;
+/** centre-most slot first: 25, 5, 100, 1, 500, 1000 (indexed by DENOMS index) */
+const RANK = [5, 4, 2, 0, 1, 3];
+const STACK_DX = 0.074;
 const STACK_DZ = 0.078;
 const BET_C = 0.055;
 const POT_C = 0.073;
@@ -90,7 +128,7 @@ const sgn = (v: number): number => v * 2 - 1;
 /** Unjittered slot centre for (denomination index d, slot k). */
 export function slotPosition(layout: PileLayout, d: number, k: number, seed: number): [number, number] {
   if (layout === 'stack') {
-    const rel = d - 2;
+    const rel = d - (DENOMS.length - 1) / 2;
     const x = rel * STACK_DX + (k > 0 ? (k % 2 ? 0.005 : -0.005) : 0);
     const z = 0.0035 * rel * rel - k * STACK_DZ;
     return [x, z];

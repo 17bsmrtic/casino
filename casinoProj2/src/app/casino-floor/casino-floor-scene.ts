@@ -5,19 +5,20 @@ import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
 import { PokerTableView } from './poker-table-view';
 import { DeathSystem } from './poker/poker-death';
 import { TiltCharacter } from './poker/tilt-character';
+import { TourneyClock } from './poker/tourney-clock';
 import { VipLounge } from './vip-lounge/vip-lounge';
 import { createArmRig } from './poker/poker-arms';
 import { createPokerGame } from './poker/poker-factory';
 import {
+  ENTRY_FEE,
   IPokerGame,
   KILL_MS,
   KILL_TIMELINE,
-  MAX_BUY_IN,
-  MIN_BUY_IN,
   PlayerAction,
   PokerEvents,
   PokerSnapshot,
   SEAT_CHAIR,
+  SEAT_ORDER,
   SeatId,
   TILT_SEAT,
 } from './poker/poker-types';
@@ -42,9 +43,9 @@ export interface FloorCallbacks {
   onDeathFx?(strength: number): void;
 }
 
-/** The game's own events, plus the moment the player sits down at or leaves the poker table. */
+/** The game's own events (snapshot, action, dealer, board, dealt, handComplete, eliminated, blinds, loot, tournamentOver, tilt, shot, playerKilled), plus the moment the player sits down at or leaves the poker table. */
 export interface PokerUiCallbacks extends PokerEvents {
-  /** True once the camera has settled into the chair (show the buy-in); false when the player has left the seat. */
+  /** True once the camera has settled into the chair (show the entry dialog); false when the player has left the seat. */
   seated(on: boolean): void;
 }
 
@@ -201,6 +202,14 @@ export class CasinoFloorScene {
 
   // poker
   private pokerView?: PokerTableView;
+  /** The tournament clock on the poker room's back wall. */
+  private pokerClock?: TourneyClock;
+  /** Busted AIs whose exit (DeathSystem.bust) has been started in this tournament. */
+  private readonly bustStarted: Record<SeatId, boolean> = { pug: false, tilt: false, player: false, fox: false, fish: false };
+  /** The Tilt Monster has busted (heads-up): his rage and bar are over until the next tournament. */
+  private tiltOut = false;
+  /** ... and has left the table: his rage / steam were switched off (once). */
+  private tiltCalmed = false;
   /** Table-local to world offset and the player's chair, filled in by buildPokerRoom. */
   private pokerSeat = { x: 0, z: 0 };
   /** The player is in the poker chair (camera locked to it, walking disabled). */
@@ -220,7 +229,7 @@ export class CasinoFloorScene {
   private deathFadeLast = 0;
   private readonly tiltAim = new THREE.Vector3();
   private readonly shotTarget = new THREE.Vector3();
-  /** game.sitDown() has been called, so there are chips at the table to cash out. */
+  /** game.sitDown() has been called: a tournament is (or was, until it finished) running for the player. */
   private satDown = false;
 
   // VIP lounge (second level)
@@ -408,21 +417,26 @@ export class CasinoFloorScene {
     return this.seated;
   }
 
-  /** Smallest and largest buy-in the table accepts. */
-  pokerLimits(): { min: number; max: number } {
-    return { min: this.game?.minBuyIn ?? MIN_BUY_IN, max: this.game?.maxBuyIn ?? MAX_BUY_IN };
+  /** What a tournament costs (the caller takes it out of the wallet before pokerSitDown()). */
+  pokerEntryFee(): number {
+    return this.game?.entryFee ?? ENTRY_FEE;
   }
 
   /**
-   * The player takes the chair with `buyIn` chips (the caller has already taken them out of the wallet).
-   * Returns false, and the caller must refund, when the game refused the amount.
+   * Starts a (new) tournament: the player has paid the entry fee (the caller took it out of the wallet). Valid once the player sits in
+   * the chair and the game is 'away' (first time, after quitting) or 'finished' (play again): everything on the table (characters,
+   * chairs, chips, cards, clock) is restored first. Returns false, and the caller must refund, when the game refused.
    */
-  pokerSitDown(buyIn: number): boolean {
-    if (!this.game || !this.seated || this.satDown) return false;
+  pokerSitDown(): boolean {
+    const game = this.game;
+    if (!game || !this.seated || this.humanDying) return false;
+    const phase = game.getSnapshot().phase;
+    if (phase !== 'away' && phase !== 'finished') return false;
+    this.resetTable();
     try {
-      this.game.sitDown(buyIn);
+      game.sitDown();
     } catch (error) {
-      console.error('The poker game refused the buy-in', error);
+      console.error('The poker game refused to start the tournament', error);
       return false;
     }
     this.satDown = true;
@@ -434,22 +448,10 @@ export class CasinoFloorScene {
     if (this.game && this.satDown) this.game.playerAct(action);
   }
 
-  /** Buys back in after busting. Returns false, and the caller must refund, when the game refused it. */
-  pokerRebuy(buyIn: number): boolean {
-    if (!this.game || !this.satDown) return false;
-    try {
-      this.game.rebuy(buyIn);
-    } catch (error) {
-      console.error('The poker game refused the rebuy', error);
-      return false;
-    }
-    return true;
-  }
-
-  /** Leaves the chair: the camera walks back behind it. Returns the chips to credit to the wallet. */
+  /** Leaves the chair (and the tournament: quitting forfeits everything): the camera walks back behind it. Always returns 0. */
   pokerStandUp(): number {
     if (!this.seated || this.humanDying) return 0;
-    const chips = this.releaseGame();
+    this.releaseGame();
     this.seated = false;
     this.keys.clear();
     this.touchMove.set(0, 0);
@@ -467,15 +469,13 @@ export class CasinoFloorScene {
       },
     };
     this.cb.poker?.seated(false);
-    return chips;
+    return 0;
   }
 
-  /**
-   * For when the page is torn down while the player is still at the table: ends the game and returns the
-   * chips to credit to the wallet (0 when nothing is left). Safe to call more than once.
-   */
+  /** For when the page is torn down while the player is still at the table: ends the game. Always returns 0 (no chips are ever paid out of a tournament this way). Safe to call more than once. */
   pokerCashOut(): number {
-    return this.releaseGame();
+    this.releaseGame();
+    return 0;
   }
 
   private sitAtPoker(): void {
@@ -500,7 +500,7 @@ export class CasinoFloorScene {
     this.pitch = -0.2;
     this.startGame();
     this.cb.poker?.seated(true);
-    this.pokerView?.onDealer('Welcome to the table! How much would you like to buy in for?');
+    this.pokerView?.onDealer(`Welcome to the table! The freeze-out costs ${this.pokerEntryFee()} chips.`);
   }
 
   /** Creates the game and wires its events to the 3D table and the HUD. Events of a finished game are ignored. */
@@ -512,9 +512,17 @@ export class CasinoFloorScene {
     const events: PokerEvents = {
       snapshot: (s) => {
         if (!live()) return;
-        this.tilt?.setTilt(s.tilt, this.tiltTargetWorld(s));
+        // the monster's rage (a busted monster has none), berserk heads-up, who he glares at
+        if (!this.tiltOut) {
+          this.tilt?.setBerserk(s.tiltBerserk);
+          this.tilt?.setTilt(s.tilt, this.tiltTargetWorld(s));
+        }
         // while the human is being shot the table stays as it is (the game is already 'away')
-        if (!(this.humanDying && (s.phase === 'away' || s.phase === 'buyin'))) this.pokerView?.applySnapshot(s);
+        if (!(this.humanDying && s.phase === 'away')) {
+          this.pokerView?.applySnapshot(s);
+          this.pokerClock?.apply(s);
+          this.ensureBustExits(s);
+        }
         ui?.snapshot(s);
       },
       action: (seat, record, text) => {
@@ -541,9 +549,25 @@ export class CasinoFloorScene {
         this.pokerView?.onHandComplete(winners, showdown);
         ui?.handComplete(winners, showdown);
       },
-      busted: () => {
+      eliminated: (seat, place, prize, how) => {
         if (!live()) return;
-        ui?.busted();
+        this.pokerView?.onEliminated(seat, place, prize, how);
+        if (how === 'bust') this.startBustExit(seat);
+        ui?.eliminated(seat, place, prize, how);
+      },
+      blinds: (level, next) => {
+        if (!live()) return;
+        this.pokerClock?.onBlinds(level);
+        ui?.blinds(level, next);
+      },
+      loot: (shooter, victim, amount) => {
+        if (!live()) return;
+        this.pokerView?.onLoot(shooter, victim, amount);
+        ui?.loot(shooter, victim, amount);
+      },
+      tournamentOver: (result) => {
+        if (!live()) return;
+        ui?.tournamentOver(result);
       },
       tilt: (level, delta, cause, reason) => {
         if (!live()) return;
@@ -561,34 +585,64 @@ export class CasinoFloorScene {
       },
     };
     // everybody (dead or not) starts the session alive on their chair
-    this.endKill();
-    this.deaths.reviveAll();
-    this.pokerView?.poseAllRest();
-    this.tilt?.reset();
+    this.resetTable();
     this.game = createPokerGame(events);
   }
 
-  /** Stops listening to the game, cashes the player out of it and puts the table back to its idle look. */
-  private releaseGame(): number {
+  /**
+   * Puts everything on and around the table back as it is before a tournament: the characters (shot or busted ones too) alive and
+   * seated, chairs upright, arms at rest, the Tilt Monster calm with the pistol on the table, chips / cards / button / bubbles of the
+   * table view and the clock board reset. Called when a game is created and before every sitDown() (so a second tournament, after
+   * 'finished', starts from a completely clean table).
+   */
+  private resetTable(): void {
+    this.endKill();
+    this.deaths.reviveAll();
+    for (const seat of SEAT_ORDER) this.bustStarted[seat] = false;
+    this.tiltOut = false;
+    this.tiltCalmed = false;
+    this.pokerView?.reset();
+    this.pokerView?.poseAllRest();
+    this.pokerClock?.reset();
+    this.tilt?.reset();
+  }
+
+  /** A busted AI leaves the table: his dejected exit starts (once per tournament). */
+  private startBustExit(seat: SeatId): void {
+    if (seat === 'player' || this.bustStarted[seat]) return;
+    this.bustStarted[seat] = true;
+    if (seat === TILT_SEAT) this.tiltOut = true;
+    this.deaths.bust(seat);
+  }
+
+  /**
+   * Safety net: should a snapshot say that an AI is out (and not shot) without the `eliminated` event having been seen, his exit
+   * starts anyway as soon as the next hand is under way.
+   */
+  private ensureBustExits(s: PokerSnapshot): void {
+    if (s.phase !== 'dealing' && s.phase !== 'betting') return;
+    for (const st of s.seats) {
+      if (!st.out || st.dead || st.seat === 'player' || this.bustStarted[st.seat]) continue;
+      this.pokerView?.onEliminated(st.seat, st.place ?? 0, 0, 'bust');
+      this.startBustExit(st.seat);
+    }
+  }
+
+  /** Stops listening to the game, ends the tournament (quitting forfeits it) and puts the table back to its idle look. */
+  private releaseGame(): void {
     const game = this.game;
     this.gameToken++;
     this.game = null;
-    let chips = 0;
     if (game) {
       try {
-        if (this.satDown) chips = game.standUp();
+        if (this.satDown) game.standUp();
       } catch (error) {
         console.error('Standing up from the poker table failed', error);
       }
       game.dispose();
     }
     this.satDown = false;
-    this.endKill();
-    this.pokerView?.reset();
-    this.deaths.reviveAll();
-    this.pokerView?.poseAllRest();
-    this.tilt?.reset();
-    return Math.max(0, Math.floor(chips));
+    this.resetTable();
   }
 
   /* ---------------------------------------------------------------------- */
@@ -641,7 +695,9 @@ export class CasinoFloorScene {
     this.pokerView?.onShot(shooter, victim);
     if (victim === 'player') this.humanDying = true;
     const tilt = this.tilt;
-    if (tilt && tilt.ready && shooter === TILT_SEAT) {
+    // (the game never shoots heads-up; should a `shot` come anyway, a berserk monster keeps his pistol on the table: startShot() ignores it
+    //  and the victim's scripted death runs on the scene's own clock)
+    if (tilt && tilt.ready && shooter === TILT_SEAT && !tilt.isBerserk) {
       if ('onFire' in tilt) tilt.onFire = () => this.fireVictim();
       this.victimChest(victim, this.shotTarget);
       tilt.startShot(this.shotTarget, victim === 'player');
@@ -685,6 +741,11 @@ export class CasinoFloorScene {
     if (tilt) {
       this.pokerView?.setArmBusy('tilt', tilt.shooting);
       tilt.update(dt, this.time);
+      // the busted monster has left his chair: no more steam out of an empty seat
+      if (this.tiltOut && !this.tiltCalmed && this.deaths.gone(TILT_SEAT)) {
+        this.tiltCalmed = true;
+        tilt.reset();
+      }
     }
     const k = this.kill;
     if (k) {
@@ -695,7 +756,7 @@ export class CasinoFloorScene {
         this.deaths.aim(k.victim, this.shooterAt.x, this.shooterAt.z);
       }
       // the monster's gun fires it; without a gun (no model) or a gun that never says so, our own clock does
-      const gunFires = !!tilt && tilt.ready && 'onFire' in tilt;
+      const gunFires = !!tilt && tilt.ready && !tilt.isBerserk && 'onFire' in tilt;
       if (!k.fired && k.t >= KILL_TIMELINE.fire + (gunFires ? 400 : 0)) this.fireVictim();
       if (k.t >= KILL_MS + 200) this.kill = null; // over: the body stays on the carpet
     }
@@ -731,10 +792,15 @@ export class CasinoFloorScene {
 
   /** World position of the seat the Tilt Monster is currently angriest at, for his eyes (null = nobody / dead / himself). */
   private tiltTargetWorld(s: PokerSnapshot): THREE.Vector3 | null {
-    const seat = s.tiltTarget;
+    let seat = s.tiltTarget;
     const table = this.pokerTable;
+    if (s.tiltBerserk) {
+      // heads-up: he glares at the one opponent who is left
+      seat = null;
+      for (const st of s.seats) if (st.seat !== TILT_SEAT && !st.out) seat = st.seat;
+    }
     if (!seat || seat === TILT_SEAT || !table) return null;
-    for (const st of s.seats) if (st.seat === seat && st.dead) return null;
+    for (const st of s.seats) if (st.seat === seat && (st.dead || st.out)) return null;
     this.victimChest(seat, this.tiltAim);
     this.tiltAim.x += table.position.x;
     this.tiltAim.z += table.position.z;
@@ -862,6 +928,7 @@ export class CasinoFloorScene {
     this.game?.dispose();
     this.game = null;
     this.pokerView?.dispose();
+    this.pokerClock?.dispose();
     this.tilt?.dispose();
     this.vipLounge?.dispose();
     this.scene.traverse((obj) => {
@@ -977,6 +1044,7 @@ export class CasinoFloorScene {
     this.stepDealer(dt);
     this.stepProps();
     this.pokerView?.update(dt);
+    this.pokerClock?.update(dt);
     this.stepVip(dt);
     this.renderer.render(this.scene, this.camera);
   };
@@ -2330,6 +2398,13 @@ export class CasinoFloorScene {
         this.add(new THREE.BoxGeometry(0.03, 0.03, 0.17), brass, this.scene, false).position.set(cx + sx, lampY - 0.02, pz + 0.09);
       }
     }
+    // the tournament clock: a LED board on the back wall to the right of the painting, readable from the player's chair
+    {
+      const clock = new TourneyClock(this.renderer.capabilities.getMaxAnisotropy());
+      clock.group.position.set(cx + 3.15, 2.3, ROOM.backZ + 0.115);
+      this.scene.add(clock.group);
+      this.pokerClock = clock;
+    }
     // lintel and sign over the doorway
     const lintelH = H - 2.9;
     const lintel = this.add(new THREE.BoxGeometry(doorHalf * 2 + 0.01, lintelH, 0.2), wallMat, this.scene, false);
@@ -2405,7 +2480,7 @@ export class CasinoFloorScene {
     fg.font = '700 52px Georgia, serif';
     fg.fillText("TEXAS HOLD'EM", 512, 420);
     fg.font = '400 28px Georgia, serif';
-    fg.fillText('BLINDS 1 / 2', 512, 468);
+    fg.fillText('FREEZE-OUT  -  BLINDS RISE', 512, 468);
     fg.lineWidth = 3;
     for (let i = 0; i < 5; i++) fg.strokeRect(512 + (i - 2) * 40.5 - 15, 262, 30, 42);
     const felt = this.add(
@@ -2540,11 +2615,14 @@ export class CasinoFloorScene {
       maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(),
     });
     this.tilt = tilt;
+    // he can bust heads-up (never be shot): his exit is animated on his own group
+    this.deaths.registerTilt(tilt.group, Math.atan2(-sx, -sz));
     tilt
       .load()
       .then(() => {
         if (this.disposed || !tilt.ready) return;
         this.pokerView?.attachArm('tilt', tilt.arm);
+        this.deaths.setRig('tilt', tilt.arm);
       })
       .catch(() => {
         /* no tilt model = no tilt seat visuals; the game still works */

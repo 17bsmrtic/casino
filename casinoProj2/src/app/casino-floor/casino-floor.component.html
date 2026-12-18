@@ -17,7 +17,7 @@
     <a class="back" routerLink="/">All games</a>
     <p class="bank" aria-label="Your chips">
       <span class="bank-icon" aria-hidden="true"></span><strong>{{ wallet.bankroll() | number }}</strong> chips
-      @if (pokerStage() === 'play' || pokerStage() === 'busted') {
+      @if (pokerStage() === 'play') {
         <span class="bank-table" aria-label="Chips in front of you at the table">
           &middot; at table <strong>{{ tableStack() | number }}</strong>
         </span>
@@ -46,27 +46,43 @@
     </aside>
   }
 
-  @if (pokerStage() === 'play' || pokerStage() === 'busted') {
+  @if (inGame()) {
     <aside class="stacks" aria-label="Player stacks">
       <h3>Stacks</h3>
       @for (s of snap()?.seats ?? []; track s.seat) {
-        <div class="stack-row" [class.me]="s.seat === 'player'" [class.out]="(s.folded || !s.inHand) && !s.dead" [class.dead]="s.dead" [class.acting]="snap()?.toAct === s.seat">
-          <span class="nm">{{ s.seat === 'player' ? 'You' : s.name }}@if (s.isButton) { <i class="btn-dot" title="Dealer button">D</i> }</span>
-          @if (s.dead) {
-            <span class="amt">DEAD</span>
+        <div
+          class="stack-row"
+          [class.me]="s.seat === 'player'"
+          [class.out]="!s.dead && (s.out || s.folded || !s.inHand)"
+          [class.dead]="s.dead"
+          [class.winner]="s.place === 1 && !s.out"
+          [class.acting]="snap()?.toAct === s.seat"
+        >
+          <span class="nm">{{ s.seat === 'player' ? 'You' : s.name }}@if (s.isButton && !s.out) { <i class="btn-dot" title="Dealer button">D</i> }@if (chipLeader() === s.seat) { <i class="lead" title="Chip leader">&#9813;</i> }</span>
+          @if (s.dead || s.out) {
+            <span class="amt">{{ seatTag(s) }}</span>
           } @else {
-            <span class="amt">{{ s.stack }}@if (s.bet > 0) { <small>+{{ s.bet }}</small> }</span>
+            <span class="amt">
+              @if (s.place === 1) {
+                <em class="first">1st</em>
+              }
+              {{ s.stack }}@if (s.bet > 0) { <small>+{{ s.bet }}</small> }
+            </span>
           }
         </div>
       }
       @if (snap(); as sn) {
-        <div class="tilt" [class.hot]="sn.tilt > 0.85" aria-label="Tilt Monster anger">
-          <div class="tilt-top"><span>Tilt Monster</span><span>{{ sn.tilt * 100 | number: '1.0-0' }}%</span></div>
-          <div class="tilt-bar"><i [style.width.%]="sn.tilt * 100"></i></div>
-          @if (sn.tilt >= 0.5 && sn.tiltTarget) {
-            <p class="tilt-note">{{ sn.tilt >= 0.99 ? 'Aiming at' : 'Glaring at' }} {{ sn.tiltTarget === 'player' ? 'you' : seatName[sn.tiltTarget] }}</p>
-          }
-        </div>
+        @if (tiltAlive()) {
+          <div class="tilt" [class.hot]="sn.tilt > 0.85" aria-label="Tilt Monster anger">
+            <div class="tilt-top"><span>Tilt Monster</span><span>{{ sn.tilt * 100 | number: '1.0-0' }}%</span></div>
+            <div class="tilt-bar"><i [style.width.%]="sn.tilt * 100"></i></div>
+            @if (sn.tiltBerserk) {
+              <p class="tilt-note berserk">BERSERK</p>
+            } @else if (sn.tilt >= 0.5 && sn.tiltTarget) {
+              <p class="tilt-note">{{ sn.tilt >= 0.99 ? 'Aiming at' : 'Glaring at' }} {{ sn.tiltTarget === 'player' ? 'you' : seatName[sn.tiltTarget] }}</p>
+            }
+          </div>
+        }
       }
     </aside>
     <section class="table-hud" aria-label="Table status">
@@ -91,18 +107,23 @@
       </p>
     </section>
 
-    <aside class="log" aria-label="Recent actions">
-      <ul>
-        @for (line of log(); track line.id) {
-          <li [class.hand]="line.kind === 'hand'" [class.result]="line.kind === 'result'">
-            @if (line.who) {
-              <b>{{ line.who }}</b>
-            }
-            {{ line.text }}
-          </li>
-        }
-      </ul>
-    </aside>
+    <div class="right-col">
+      @if (tournament(); as t) {
+        <app-tournament-hud [tournament]="t" [stackLabel]="stackBB()" [stackShort]="stackShort()" />
+      }
+      <aside class="log" aria-label="Recent actions">
+        <ul>
+          @for (line of log(); track line.id) {
+            <li [class.hand]="line.kind === 'hand'" [class.result]="line.kind === 'result'">
+              @if (line.who) {
+                <b>{{ line.who }}</b>
+              }
+              {{ line.text }}
+            </li>
+          }
+        </ul>
+      </aside>
+    </div>
 
     <section class="player-hud" aria-label="Your hand">
       <div class="status-row">
@@ -112,7 +133,7 @@
           }
         </div>
         <dl class="stats">
-          <div><dt>Your stack</dt><dd>{{ tableStack() | number }}</dd></div>
+          <div [class.short]="stackShort()"><dt>Your stack</dt><dd>{{ tableStack() | number }}@if (stackBB(); as bb) { <small>{{ bb }}</small> }</dd></div>
           <div><dt>To call</dt><dd>{{ toCall() | number }}</dd></div>
         </dl>
       </div>
@@ -167,65 +188,21 @@
     </section>
   }
 
-  @if (pokerStage() === 'buyin' || pokerStage() === 'busted') {
-    <section class="dialog" role="dialog" aria-labelledby="poker-dialog-title">
-      <p class="speaker">The dealer</p>
-      @if (pokerStage() === 'busted') {
-        <h2 id="poker-dialog-title">You're out of chips</h2>
-        <p>Buy back in to stay at the table ({{ minBuy() }} - {{ maxBuy() }} chips), or stand up.</p>
-      } @else {
-        <h2 id="poker-dialog-title">Welcome to the table!</h2>
-        <p>How much would you like to buy in for? ({{ minBuy() }} - {{ maxBuy() }} chips)</p>
-      }
-
-      @if (canBuyIn()) {
-        <div class="quick" role="group" aria-label="Quick amounts">
-          @for (amount of quickBuyIns; track amount) {
-            <button type="button" class="size" [disabled]="amount > maxAffordable()" (click)="setBuyIn(amount)">{{ amount }}</button>
-          }
-          <button type="button" class="size" (click)="setBuyIn(maxAffordable())">Max {{ maxAffordable() }}</button>
-        </div>
-        <div class="slider-row">
-          @if (maxAffordable() > minBuy()) {
-            <input
-              type="range"
-              step="1"
-              aria-label="Buy-in amount"
-              [min]="minBuy()"
-              [max]="maxAffordable()"
-              [value]="buyIn()"
-              (input)="onBuyInInput($event)"
-            />
-          }
-          <input
-            type="number"
-            class="num"
-            step="1"
-            inputmode="numeric"
-            aria-label="Buy-in amount in chips"
-            [min]="minBuy()"
-            [max]="maxAffordable()"
-            [value]="buyIn()"
-            (input)="onBuyInInput($event)"
-            (change)="tidyBuyIn()"
-            (keydown.enter)="confirmBuyIn()"
-          />
-        </div>
-      }
-      @if (buyInError(); as error) {
-        <p class="error" role="alert">{{ error }}</p>
-      }
-
-      <div class="dialog-actions">
-        @if (canBuyIn()) {
-          <button type="button" class="btn primary" [disabled]="!buyInValid()" (click)="confirmBuyIn()">
-            {{ pokerStage() === 'busted' ? 'Rebuy' : 'Sit down' }} with {{ buyInValid() ? buyIn() : '...' }}
-          </button>
-        }
-        <button type="button" class="btn ghost" (click)="standUp()">Stand up</button>
-      </div>
-    </section>
+  @if (inventoryOpen()) {
+    <app-inventory (close)="closeInventory()" />
   }
+
+  <app-tournament-dialogs
+    [kind]="dialogKind()"
+    [entryFee]="entryFee()"
+    [bankroll]="wallet.bankroll()"
+    [result]="result()"
+    [banner]="banner()"
+    (pay)="payAndPlay()"
+    (stand)="standUpNow()"
+    (keep)="keepPlaying()"
+    (leave)="confirmLeave()"
+  />
 
   <footer class="hud bottom">
     @if (prompt(); as text) {

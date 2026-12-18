@@ -183,6 +183,11 @@ export class TiltCharacter {
   ready = false;
   arm: ArmRig | null = null;
   shooting = false;
+  /**
+   * Heads-up berserk (the game sends no bullets any more): maximum rage all the time, extra shaking and steam, and he never
+   * reaches for the pistol. See setBerserk().
+   */
+  private berserk = false;
   /** called at the instant of the bang (KILL_TIMELINE.fire after startShot) */
   onFire: (() => void) | null = null;
 
@@ -970,7 +975,7 @@ export class TiltCharacter {
 
   /** 0..1 anger. Smoothed internally. `targetSeatWorld` (WORLD space) is who he is angriest at: he glances at them. */
   setTilt(level: number, targetSeatWorld?: THREE.Vector3 | null): void {
-    const l = clamp01(level);
+    const l = this.berserk ? 1 : clamp01(level);
     if (l > this.levelTarget + 0.004) this.flash = 1;
     this.levelTarget = l;
     if (targetSeatWorld) {
@@ -979,9 +984,27 @@ export class TiltCharacter {
     } else this.hasGlance = false;
   }
 
+  /**
+   * Berserk on/off (snapshot.tiltBerserk: bar full but heads-up, so there are no bullets). While on, his anger sits at the maximum
+   * whatever setTilt() says, he shakes and steams harder, and startShot() is ignored: the pistol stays on the table.
+   * Turning it off lets the next setTilt() bring the level back to the game's value.
+   */
+  setBerserk(on: boolean): void {
+    if (on === this.berserk) return;
+    this.berserk = on;
+    if (on) {
+      this.levelTarget = 1;
+      this.flash = 1;
+    }
+  }
+
+  get isBerserk(): boolean {
+    return this.berserk;
+  }
+
   /** The kill. `target` = the victim's chest in table-local coordinates. */
   startShot(target: THREE.Vector3, victimIsCamera: boolean): void {
-    if (!this.ready || !this.arm || this.shooting) return;
+    if (!this.ready || !this.arm || this.shooting || this.berserk) return; // berserk: never aims
     this.victim.copy(target);
     this.victimIsCamera = victimIsCamera;
     this.shooting = true;
@@ -1014,6 +1037,7 @@ export class TiltCharacter {
   /** Back to the calm pose, gun on the table. */
   reset(): void {
     if (!this.ready) return;
+    this.berserk = false;
     this.levelTarget = 0;
     this.barHold = 0.6; // fades out, then comes back with the new level
     this.flash = 0;
@@ -1071,9 +1095,10 @@ export class TiltCharacter {
     const k3 = sstep(0.58, 0.88, lv); // furious
     const k4 = sstep(0.84, 1.0, lv); // about to explode
     const shotHeat = this.shooting ? 1 : 0;
+    const bz = this.berserk ? 1 : 0; // berserk: everything at the limit, for as long as it lasts
 
     // breathing: faster and deeper with anger (phase accumulation, so the rate changes smoothly)
-    const breathHz = 0.2 + 0.28 * k1 + 0.5 * k3 + 0.5 * k4;
+    const breathHz = 0.2 + 0.28 * k1 + 0.5 * k3 + 0.5 * k4 + 0.35 * bz;
     this.breathPhase += dt * Math.PI * 2 * breathHz;
     const breath = Math.sin(this.breathPhase) * (0.6 + 0.4 * Math.sin(this.breathPhase * 0.37));
     const breathAmp = 0.004 + 0.012 * k2 + 0.016 * k3 + 0.01 * k4;
@@ -1082,7 +1107,7 @@ export class TiltCharacter {
     const beat = Math.pow(Math.max(0, Math.sin(this.heartPhase)), 3);
 
     // ---- body: breathing heave, knee bounce, trembling ----
-    const shake = (0.0008 * k2 + 0.0035 * k3 + 0.007 * k4) * (1 - 0.55 * shotHeat) + 0.0015 * shotHeat;
+    const shake = (0.0008 * k2 + 0.0035 * k3 + 0.007 * k4) * (1 - 0.55 * shotHeat) + 0.0015 * shotHeat + 0.004 * bz;
     const bounceHz = 2.4 + 1.2 * k3;
     const bounce = k1 * (0.5 + 0.5 * k2) * 0.006 * Math.max(0, Math.sin(time * Math.PI * 2 * bounceHz)) * (0.6 + 0.4 * n3(time, 1.3, 2));
     const b = this.bodyRoot;
@@ -1133,7 +1158,7 @@ export class TiltCharacter {
       const m = this.eyeMats[i];
       m.color.copy(this.eyeBase[i]).lerp(this.colEyeRed, 0.55 * k2 + 0.3 * k3);
       m.emissive.copy(this.colEyeEmissive);
-      m.emissiveIntensity = 0.0 + 0.5 * k3 + 1.4 * k4 + 0.25 * k4 * Math.sin(time * 22) * Math.sin(time * 7.3);
+      m.emissiveIntensity = 0.0 + 0.5 * k3 + 1.4 * k4 + 0.25 * k4 * Math.sin(time * 22) * Math.sin(time * 7.3) + 0.35 * bz * (0.5 + 0.5 * Math.sin(time * 31));
     }
 
     for (let i = 0; i < this.irisMats.length; i++) {
@@ -1184,7 +1209,7 @@ export class TiltCharacter {
     }
 
     // ---- steam ----
-    const rate = 5 * sstep(0.52, 0.85, lv) + 12 * k4 + (this.shooting ? 5 : 0); // puffs per second
+    const rate = 5 * sstep(0.52, 0.85, lv) + 12 * k4 + (this.shooting ? 5 : 0) + 8 * bz; // puffs per second
     this.emitCarry += rate * dt;
     while (this.emitCarry >= 1) {
       this.emitCarry -= 1;

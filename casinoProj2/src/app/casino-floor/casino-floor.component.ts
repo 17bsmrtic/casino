@@ -20,9 +20,10 @@ import { FruitWheelComponent } from '../fruit-wheel/fruit-wheel.component';
 import { CasinoFloorScene } from './casino-floor-scene';
 import {
   ActionRecord,
+  BlindLevel,
   Card,
-  MAX_BUY_IN,
-  MIN_BUY_IN,
+  ENTRY_FEE,
+  EliminationKind,
   PlayerAction,
   PokerSnapshot,
   RANK_CHARS,
@@ -31,12 +32,22 @@ import {
   SeatId,
   SeatState,
   ShowdownResult,
+  TournamentResult,
   isRedSuit,
   rankOf,
   suitOf,
 } from './poker/poker-types';
+import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tournament-dialogs.component';
+import { InventoryComponent } from './inventory.component';
+import { TournamentHudComponent } from './poker/tournament-hud.component';
+import { ordinal } from './poker/tournament-util';
 
-type PokerStage = 'off' | 'buyin' | 'play' | 'busted';
+/** 'entry': pay the fee dialog; 'play': tournament running; 'finished': results overlay. */
+type PokerStage = 'off' | 'entry' | 'play' | 'finished';
+
+/** A stack under this many big blinds is "short". */
+const SHORT_STACK_BB = 10;
+const BANNER_MS = 3000;
 
 interface CardFace {
   rank: string;
@@ -71,7 +82,7 @@ const clampTo = (v: number, lo: number, hi: number): number => Math.min(hi, Math
 @Component({
   selector: 'app-casino-floor',
   standalone: true,
-  imports: [RouterLink, DecimalPipe, Blackjack3dComponent, FruitWheelComponent],
+  imports: [RouterLink, DecimalPipe, Blackjack3dComponent, FruitWheelComponent, TournamentHudComponent, TournamentDialogsComponent, InventoryComponent],
   templateUrl: './casino-floor.component.html',
   styleUrl: './casino-floor.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -87,6 +98,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly prompt = signal<string | null>(null);
   protected readonly locked = signal(false);
   /** The game open on top of the floor (blackjack / fruit wheel), or null. */
+  protected readonly inventoryOpen = signal(false);
   protected readonly activeGame = signal<'blackjack' | 'fruit' | null>(null);
   protected readonly failed = signal(false);
   protected readonly showHelp = signal(true);
@@ -98,24 +110,58 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly pokerStage = signal<PokerStage>('off');
   protected readonly snap = signal<PokerSnapshot | null>(null);
   protected readonly log = signal<LogLine[]>([]);
-  protected readonly minBuy = signal(MIN_BUY_IN);
-  protected readonly maxBuy = signal(MAX_BUY_IN);
-  /** Raw value of the buy-in field; validated, never silently rewritten while typing. */
-  protected readonly buyIn = signal(MIN_BUY_IN);
+  /** Wallet cost of one tournament (the scene reports the game's value once seated). */
+  protected readonly entryFee = signal(ENTRY_FEE);
+  /** The leave confirmation is open. */
+  protected readonly leaveConfirm = signal(false);
+  /** Final result of the tournament, while the results overlay is up. */
+  protected readonly result = signal<TournamentResult | null>(null);
+  /** "BLINDS UP: 25 / 50" banner text for a few seconds. */
+  protected readonly banner = signal<string | null>(null);
   /** Raw value of the raise field. */
   protected readonly raiseTo = signal(0);
-  protected readonly quickBuyIns: readonly number[] = [50, 100, 150, 200];
 
-  protected readonly maxAffordable = computed(() => Math.min(this.maxBuy(), Math.floor(this.wallet.bankroll())));
-  protected readonly canBuyIn = computed(() => this.maxAffordable() >= this.minBuy());
-  protected readonly buyInValid = computed(() => {
-    const v = this.buyIn();
-    return Number.isInteger(v) && v >= this.minBuy() && v <= this.maxAffordable();
+  protected readonly dialogKind = computed<TournamentDialogKind>(() => {
+    if (this.leaveConfirm()) return 'leave';
+    const stage = this.pokerStage();
+    if (stage === 'entry') return 'entry';
+    if (stage === 'finished' && this.result() !== null) return 'results';
+    return 'none';
   });
-  protected readonly buyInError = computed(() => {
-    if (!this.canBuyIn()) return `You need at least ${this.minBuy()} chips`;
-    if (!this.buyInValid()) return `Choose an amount from ${this.minBuy()} to ${this.maxAffordable()}`;
-    return null;
+  /** A modal dialog is up: hotkeys and actions are off. */
+  protected readonly dialogOpen = computed(() => this.dialogKind() !== 'none');
+  /** Table HUD (stacks, cards, log) is shown while the tournament runs and behind the results. */
+  protected readonly inGame = computed(() => this.pokerStage() === 'play' || this.pokerStage() === 'finished');
+
+  protected readonly tournament = computed(() => this.snap()?.tournament ?? null);
+  /** Stack of the player in big blinds, e.g. "14 BB" (null when he is out). */
+  protected readonly stackBB = computed<string | null>(() => {
+    const me = this.me();
+    const t = this.tournament();
+    if (!me || !t || me.out || t.big <= 0) return null;
+    if (me.allIn && me.stack === 0) return 'All-in';
+    return `${Math.round((me.stack / t.big) * 10) / 10} BB`;
+  });
+  protected readonly stackShort = computed(() => {
+    const me = this.me();
+    const t = this.tournament();
+    return !!me && !!t && !me.out && !me.allIn && t.big > 0 && me.stack / t.big < SHORT_STACK_BB;
+  });
+  /** Seat with the most chips among those still in (null while it is a tie or the tournament is over). */
+  protected readonly chipLeader = computed<SeatId | null>(() => {
+    const s = this.snap();
+    if (!s || s.phase === 'finished') return null;
+    const alive = s.seats.filter((x) => !x.out && !x.dead);
+    if (alive.length < 3) return null;
+    const total = (x: SeatState) => x.stack + x.bet;
+    const best = Math.max(...alive.map(total));
+    const leaders = alive.filter((x) => total(x) === best);
+    return leaders.length === 1 ? leaders[0].seat : null;
+  });
+  /** The Tilt Monster is still at the table. */
+  protected readonly tiltAlive = computed(() => {
+    const t = this.snap()?.seats.find((x) => x.seat === 'tilt');
+    return !!t && !t.out && !t.dead;
   });
 
   protected readonly me = computed<SeatState | null>(() => this.snap()?.seats.find((s) => s.seat === 'player') ?? null);
@@ -180,6 +226,9 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   private scene?: CasinoFloorScene;
   protected readonly seatName = SEAT_NAME;
   protected readonly startChips = START_BANKROLL;
+  /** The prize of a finished tournament is credited once. */
+  private prizePaid = false;
+  private bannerTimer: ReturnType<typeof setTimeout> | null = null;
   /** 0..1 red vignette while the Tilt Monster has the player in his sights. */
   protected readonly deathFx = signal(0);
   /** The black "You died" screen, until the player is back at the entrance. */
@@ -211,8 +260,15 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
           onTouch: () => this.zone.run(() => this.showHelp.set(false)),
           onLock: (locked) =>
             this.zone.run(() => {
+              // Escape while walking only releases the mouse (no key event): that is the moment to show the inventory
+              const released = !locked && this.locked();
               this.locked.set(locked);
-              if (locked) this.showHelp.set(false);
+              if (locked) {
+                this.showHelp.set(false);
+                this.inventoryOpen.set(false);
+              } else if (released && !this.seated() && !this.dialogOpen() && !this.activeGame()) {
+                this.openInventory();
+              }
             }),
           onDeathFx: (v) => this.zone.run(() => this.deathFx.set(v)),
           poker: {
@@ -223,7 +279,10 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
             board: () => undefined,
             dealt: (_button, handNumber) => this.zone.run(() => this.pushLog('hand', '', `Hand #${handNumber}`)),
             handComplete: (winners, showdown) => this.zone.run(() => this.onHandComplete(winners, showdown)),
-            busted: () => this.zone.run(() => this.onBusted()),
+            eliminated: (seat, place, prize, how) => this.zone.run(() => this.onEliminated(seat, place, prize, how)),
+            blinds: (level, next) => this.zone.run(() => this.onBlinds(level, next)),
+            loot: (shooter, victim, amount) => this.zone.run(() => this.onLoot(shooter, victim, amount)),
+            tournamentOver: (r) => this.zone.run(() => this.onTournamentOver(r)),
             tilt: (_level, _delta, cause, reason) => this.zone.run(() => this.onTilt(cause, reason)),
             shot: (_shooter, victim) =>
               this.zone.run(() => this.pushLog('result', SEAT_NAME['tilt'], victim === 'player' ? 'shoots you!' : `shoots ${SEAT_NAME[victim]}`)),
@@ -246,10 +305,19 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.resizeObserver?.disconnect();
     if (this.showdownTimer) clearTimeout(this.showdownTimer);
     if (this.respawnTimer) clearTimeout(this.respawnTimer);
-    // leaving the page while at the poker table: the chips on the table go back to the wallet
-    const chips = this.scene?.pokerCashOut() ?? 0;
-    if (chips > 0) this.wallet.bankroll.update((b) => b + chips);
+    if (this.bannerTimer) clearTimeout(this.bannerTimer);
+    // leaving the page mid-tournament forfeits the entry: nothing goes back to the wallet
+    this.scene?.pokerCashOut();
     this.scene?.dispose();
+  }
+
+  protected openInventory(): void {
+    this.showHelp.set(false);
+    this.inventoryOpen.set(true);
+  }
+
+  protected closeInventory(): void {
+    this.inventoryOpen.set(false);
   }
 
   protected closeHelp(): void {
@@ -260,9 +328,15 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected onKey(event: KeyboardEvent): void {
     if (this.activeGame()) return; // the open game handles its own keys (Escape stands up)
     if (event.code === 'Escape') {
-      if (this.seated()) this.standUp();
+      // Esc closes the leave confirmation (= keep playing), then the inventory, otherwise it opens the inventory
+      if (this.leaveConfirm()) this.leaveConfirm.set(false);
+      else if (this.inventoryOpen()) this.inventoryOpen.set(false);
+      else if (this.dialogOpen()) return; // the entry dialog and the results have their own buttons
+      else this.openInventory();
       return;
     }
+    if (this.inventoryOpen()) return; // no hotkeys behind the inventory
+    if (this.dialogOpen()) return; // no hotkeys behind a dialog
     const t = event.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -304,45 +378,66 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.scene?.leaveStation();
   }
 
-  /* ---- poker: buy-in -------------------------------------------------------- */
+  /* ---- poker: tournament entry / leaving ------------------------------------ */
 
-  protected setBuyIn(value: number): void {
-    this.buyIn.set(value);
-  }
-
-  protected onBuyInInput(event: Event): void {
-    this.buyIn.set((event.target as HTMLInputElement).valueAsNumber);
-  }
-
-  /** Tidies the field when it loses focus: whole chips, inside the allowed range. */
-  protected tidyBuyIn(): void {
-    if (!this.canBuyIn()) return;
-    const v = Math.round(this.buyIn());
-    this.buyIn.set(Number.isFinite(v) ? clampTo(v, this.minBuy(), this.maxAffordable()) : this.minBuy());
-  }
-
-  protected confirmBuyIn(): void {
+  /** "Pay and play" (entry dialog) / "Play again" (results): takes the entry fee and starts a new tournament. */
+  protected payAndPlay(): void {
     const scene = this.scene;
     const stage = this.pokerStage();
-    if (!scene || (stage !== 'buyin' && stage !== 'busted') || !this.buyInValid()) return;
-    const amount = Math.min(Math.floor(this.buyIn()), Math.floor(this.wallet.bankroll()));
-    this.wallet.bankroll.update((b) => b - amount);
-    const ok = this.zone.runOutsideAngular(() =>
-      stage === 'busted' ? scene.pokerRebuy(amount) : scene.pokerSitDown(amount),
-    );
+    if (!scene || (stage !== 'entry' && stage !== 'finished')) return;
+    const fee = this.entryFee();
+    if (this.wallet.bankroll() < fee) return;
+    this.wallet.bankroll.update((b) => b - fee);
+    // clean slate before the game starts talking (its first events arrive inside pokerSitDown)
+    const prevResult = this.result();
+    const prevPaid = this.prizePaid;
+    this.result.set(null);
+    this.prizePaid = false;
+    this.log.set([]);
+    this.clearShowdown();
+    this.turnKey = '';
+    this.leaveConfirm.set(false);
+    let ok = false;
+    try {
+      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown());
+    } catch (error) {
+      console.error('The tournament could not start', error);
+    }
     if (!ok) {
-      this.wallet.bankroll.update((b) => b + amount);
+      this.wallet.bankroll.update((b) => b + fee);
+      this.result.set(prevResult);
+      this.prizePaid = prevPaid;
       return;
     }
     this.pokerStage.set('play');
   }
 
+  /** The Stand up button / Esc: asks first while a tournament is running. */
   protected standUp(): void {
+    if (!this.scene?.isSeatedAtPoker()) return;
+    if (this.pokerStage() === 'play') {
+      this.leaveConfirm.set(true);
+      return;
+    }
+    this.standUpNow();
+  }
+
+  /** "Leave" on the confirmation. */
+  protected confirmLeave(): void {
+    this.leaveConfirm.set(false);
+    this.standUpNow();
+  }
+
+  protected keepPlaying(): void {
+    this.leaveConfirm.set(false);
+  }
+
+  /** Leaves the chair for good. The entry is forfeit when a tournament was running; nothing to credit. */
+  protected standUpNow(): void {
     const scene = this.scene;
     if (!scene?.isSeatedAtPoker()) return;
-    const chips = this.zone.runOutsideAngular(() => scene.pokerStandUp());
-    if (chips > 0) this.wallet.bankroll.update((b) => b + chips);
-    this.onSeated(false);
+    this.zone.runOutsideAngular(() => scene.pokerStandUp());
+    if (!scene.isSeatedAtPoker()) this.onSeated(false);
   }
 
   /* ---- poker: actions ------------------------------------------------------- */
@@ -379,7 +474,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
 
   private act(action: PlayerAction): void {
     const scene = this.scene;
-    if (!scene || !this.myTurn()) return;
+    if (!scene || !this.myTurn() || this.dialogOpen()) return;
     this.zone.runOutsideAngular(() => scene.pokerAct(action));
   }
 
@@ -391,19 +486,24 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.turnKey = '';
     this.log.set([]);
     this.clearShowdown();
+    this.leaveConfirm.set(false);
+    this.result.set(null);
+    this.prizePaid = false;
+    this.banner.set(null);
     if (on) {
-      const limits = this.scene?.pokerLimits() ?? { min: MIN_BUY_IN, max: MAX_BUY_IN };
-      this.minBuy.set(limits.min);
-      this.maxBuy.set(limits.max);
-      this.buyIn.set(this.defaultBuyIn(limits.min, limits.max));
-      this.pokerStage.set('buyin');
+      const fee = this.scene?.pokerEntryFee();
+      if (fee !== undefined && Number.isFinite(fee) && fee > 0) this.entryFee.set(fee);
+      this.pokerStage.set('entry');
     } else {
       this.pokerStage.set('off');
     }
   }
 
-  private defaultBuyIn(min: number, max: number): number {
-    return clampTo(100, min, Math.max(min, Math.min(max, Math.floor(this.wallet.bankroll()))));
+  /** Right-hand caption of an out seat in the stacks panel ('' while the seat is still in). */
+  protected seatTag(s: SeatState): string {
+    if (s.dead) return 'DEAD';
+    if (s.out) return s.place === null ? 'OUT' : `OUT ${ordinal(s.place)}`;
+    return '';
   }
 
   private onSnapshot(s: PokerSnapshot): void {
@@ -465,6 +565,9 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
 
   /** The Tilt Monster shot the player: black screen, then back to the entrance with the starting chips. */
   private onPlayerKilled(): void {
+    this.leaveConfirm.set(false);
+    this.result.set(null);
+    this.pokerStage.set('off');
     this.deadScreen.set(true);
     if (this.respawnTimer) clearTimeout(this.respawnTimer);
     this.respawnTimer = setTimeout(() => {
@@ -478,10 +581,41 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     }, 2800);
   }
 
-  private onBusted(): void {
-    if (!this.seated()) return;
-    this.buyIn.set(this.defaultBuyIn(this.minBuy(), this.maxBuy()));
-    this.pokerStage.set('busted');
+  private onEliminated(seat: SeatId, place: number, prize: number, how: EliminationKind): void {
+    const who = seat === 'player' ? 'You' : SEAT_NAME[seat];
+    const pays = prize > 0 ? ` and ${seat === 'player' ? 'win' : 'wins'} ${prize}` : '';
+    if (how === 'shot') {
+      this.pushLog('result', who, `${seat === 'player' ? 'are' : 'is'} eliminated, ${ordinal(place)} place`);
+    } else {
+      this.pushLog('result', who, `${seat === 'player' ? 'bust' : 'busts'} out in ${ordinal(place)} place${pays}`);
+    }
+  }
+
+  private onBlinds(level: BlindLevel, _next: BlindLevel | null): void {
+    if (level.level <= 1) return; // the opening blinds need no fanfare
+    const text = `BLINDS UP: ${level.small} / ${level.big}`;
+    this.pushLog('hand', '', `Blinds are now ${level.small} / ${level.big}`);
+    this.banner.set(text);
+    if (this.bannerTimer) clearTimeout(this.bannerTimer);
+    this.bannerTimer = setTimeout(() => {
+      this.bannerTimer = null;
+      this.zone.run(() => this.banner.set(null));
+    }, BANNER_MS);
+  }
+
+  private onLoot(shooter: SeatId, victim: SeatId, amount: number): void {
+    const owner = victim === 'player' ? 'your' : `${SEAT_NAME[victim]}'s`;
+    this.pushLog('result', SEAT_NAME[shooter], `takes ${owner} ${amount} chips`);
+  }
+
+  /** The tournament is over for the human: pay the prize (once) and show the results. */
+  private onTournamentOver(r: TournamentResult): void {
+    if (this.prizePaid) return;
+    this.prizePaid = true;
+    if (r.humanPrize > 0) this.wallet.bankroll.update((b) => b + r.humanPrize);
+    this.leaveConfirm.set(false);
+    this.result.set(r);
+    this.pokerStage.set('finished');
   }
 
   private pushLog(kind: LogLine['kind'], who: string, text: string): void {

@@ -9,12 +9,16 @@
  *  - gives up on the turn after a flop c-bet too often
  *  - over-folds to big river bets and to raises of his own bets
  *  - rarely 3-bet bluffs
+ *
+ * Tournament edition: stack depth in big blinds drives everything. Short (<= ~12 BB) he is a shove-or-fold player whose ranges come from the Nash-like
+ * width table, widened by the blinds and the bubble, and he calls shoves from the exact table equity against the shover's range (adjusted by what he has
+ * seen the shover do) compared with ICM-priced pot odds. Postflop he keeps his cheap Monte-Carlo equity, now with ICM-priced odds and commitment.
  */
 import { DecisionContext, PlayerAction, PokerAI, SeatId } from './poker-types';
 import { equity } from './poker-eval';
 import {
-  analyze, betFrac, betPot, chance, checkOrCall, checkOrFold, clamp, costFrac, finalize, limpersIn, opponentsInHand,
-  pct, pick, preHand, raiseAction, sizeTo, wetness,
+  analyze, betFrac, betPot, chance, checkOrCall, clamp, costFrac, effBB, facingRaise, finalize, firstInShoveFold, isCommitted, limpersIn,
+  needEquity, OppTracker, opponentsInHand, pct, pick, preHand, raiseAction, shove, sizeTo, TProfile, wetness,
 } from './poker-ai-util';
 
 /** Tunable knobs. */
@@ -35,6 +39,16 @@ export const FOX = {
   cbetWet: 0.38,
   turnBarrelAir: 0.26,
   riverBluffBase: 0.12,
+  /** shove/fold depth (big blinds); deeper than this he raises and re-shoves by equity up to `reshoveDepth` */
+  pfDepth: 12.5,
+  /** push/fold engine knobs */
+  pushMult: 1,
+  callPad: 0,
+  icmShove: 1,
+  icmCall: 1,
+  /** open-raise sizes (big blinds) */
+  openSizeIP: [[2.2, 4], [2.5, 4], [3, 2]] as ReadonlyArray<readonly [number, number]>,
+  openSizeOOP: [[2.5, 3], [3, 5], [3.5, 1]] as ReadonlyArray<readonly [number, number]>,
 };
 
 interface OppStat {
@@ -58,10 +72,25 @@ export class FoxAI implements PokerAI {
   private pfrDone = new Set<SeatId>();
   private forceNew = false;
 
-  constructor(_seatRng?: () => number) {}
+  constructor(_seatRng?: () => number) {
+    void _seatRng;
+  }
+
+  /** The Fox's view of how wide each opponent raises/shoves relative to an average player (from what he has seen). */
+  private oppRangeMult(seat: SeatId): number {
+    return this.tracker.rangeMult(seat, 0.6, 5);
+  }
+
+  private readonly profile: TProfile = {
+    pfDepth: FOX.pfDepth, pushMult: FOX.pushMult, maxWidth: 1, reshoveMult: 1, callPad: FOX.callPad, icmW: FOX.icmCall, rangeMult: 1, jitter: 0.04,
+    oppMult: (seat: SeatId) => this.oppRangeMult(seat), oppFloor: (seat: SeatId) => this.tracker.rangeFloor(seat), stealMult: (c: DecisionContext) => this.tracker.stealMult(c, 1), icmShove: FOX.icmShove, reshoveDepth: 16, stickyEq: 0,
+  };
+
+  private readonly tracker = new OppTracker();
 
   newHand(): void {
     this.forceNew = true;
+    this.tracker.newHand();
   }
 
   /* ------------------------- opponent model ------------------------- */
@@ -165,6 +194,7 @@ export class FoxAI implements PokerAI {
 
   decide(ctx: DecisionContext): PlayerAction {
     this.observe(ctx);
+    this.tracker.observe(ctx);
     const a = ctx.street === 'preflop' ? this.preflop(ctx) : this.postflop(ctx);
     return finalize(ctx, a);
   }
@@ -184,6 +214,16 @@ export class FoxAI implements PokerAI {
     // perturb a little: sometimes mis-estimate how good the hand is
     const pn = chance(rng, FOX.noiseRate) ? clamp(p + (rng() - 0.5) * 0.18, 0, 1) : p;
 
+    // tournament: short stacks are a shove-or-fold game (ranges from the depth table, bubble and blind pressure included)
+    const sf = firstInShoveFold(ctx, this.profile);
+    if (sf) return sf;
+    if (ctx.preflopRaises >= 2) {
+      const fr = facingRaise(ctx, this.profile, { maxDepth: 30 });
+      if (fr) return fr;
+    }
+    const eff = effBB(ctx);
+    const headsUp = ctx.playersInHand === 2 && ctx.opponents.filter((o) => !o.folded).length === 1 && (ctx.tournament?.headsUp ?? ctx.opponents.length === 1);
+
     if (ctx.preflopRaises <= 1) {
       // unopened, or limpers only
       const limpers = limpersIn(ctx);
@@ -192,17 +232,19 @@ export class FoxAI implements PokerAI {
         return checkOrCall(ctx);
       }
       let cut = FOX.open[pos] ?? 0.25;
+      if (headsUp) cut = 0.8;
+      // the shorter the stack the fewer hands are worth a raise that has to fold to a shove
+      cut *= clamp(0.55 + (eff - FOX.pfDepth) / 22, 0.55, 1);
       cut += rd.steal;
       if (limpers > 0) cut = Math.min(cut, 0.28) - 0.02;
       const edge = Math.abs(pn - cut) < 0.03;
       const wantsOpen = pn < cut - (edge ? 0.0 : 0) && (!edge || chance(rng, 0.55));
       if (wantsOpen && L.canRaise) {
-        let size = ip ? pick(rng, [[5, 5], [6, 4], [7, 1]] as const) : pick(rng, [[6, 6], [7, 3], [5, 1]] as const);
-        size += limpers * bb;
-        return raiseAction(size);
+        const mult = pick(rng, ip ? FOX.openSizeIP : FOX.openSizeOOP) + limpers;
+        return raiseAction(Math.round(bb * mult));
       }
-      if (pos === 'sb' && pn < 0.5 && chance(rng, 0.3)) return { kind: 'call' };
-      return checkOrFold(ctx);
+      if (pos === 'sb' && pn < 0.5 && chance(rng, 0.3)) return checkOrCall(ctx);
+      return this.foldOrCheck(ctx);
     }
 
     const raises = ctx.preflopRaises;
@@ -233,7 +275,7 @@ export class FoxAI implements PokerAI {
 
     // 3-bet or more in front
     if (pn < 0.014) {
-      if (raises >= 4 || cf > 0.35) return L.canRaise ? raiseAction(L.maxRaiseTo) : { kind: 'call' };
+      if (raises >= 4 || cf > 0.35) return L.canRaise ? shove(ctx) : { kind: 'call' };
       return L.canRaise ? raiseAction(Math.round(ctx.currentBet * 2.3)) : { kind: 'call' };
     }
     if (pn < 0.035) {
@@ -331,7 +373,7 @@ export class FoxAI implements PokerAI {
 
     // facing a bet
     const callAmt = L.callAmount;
-    const potOdds = callAmt / (ctx.pot + callAmt);
+    const potOdds = needEquity(ctx, 1); // pot odds priced with ICM (bubble!)
     let need = potOdds + (street === 'flop' ? -0.02 : street === 'turn' ? 0 : 0.01);
     if (street === 'river' && bf > 0.8) need += 0.06; // leak: over-folds big river bets
     if (ctx.myBet > 0) need += 0.06; // leak: over-folds when raised
@@ -348,6 +390,10 @@ export class FoxAI implements PokerAI {
     if (L.canRaise && !allIn && street !== 'river' && ctx.myBet === 0) {
       if (info.strongDraw && eq > need - 0.12 && chance(rng, (ip ? 0.14 : 0.24) * Math.min(1.3, rd.bluffMult))) return raiseAction(sizeTo(ctx, 0.75));
       if (nothing && !ip && n === 1 && chance(rng, 0.03 * rd.bluffMult)) return raiseAction(sizeTo(ctx, 0.75));
+    }
+    // pot committed (a bet of a third of the stack or more with a decent hand): folding would throw away too much
+    if (isCommitted(ctx) && eq >= need - 0.08 && (info.made || info.draw || eq >= 0.4)) {
+      return eq >= 0.62 && L.canRaise && !allIn && ctx.stack - callAmt < ctx.pot ? shove(ctx) : { kind: 'call' };
     }
     const margin = eq - need;
     if (margin > 0.03) return { kind: 'call' };

@@ -163,22 +163,6 @@ kbd {
   font: 700 0.95rem system-ui, sans-serif;
 }
 
-.fade {
-  position: absolute;
-  inset: 0;
-  background: #120709;
-  pointer-events: none;
-  animation: fade-in 0.9s ease-in forwards;
-  animation-delay: 0.3s;
-  opacity: 0;
-}
-
-@keyframes fade-in {
-  to {
-    opacity: 1;
-  }
-}
-
 .fallback {
   position: absolute;
   inset: 0;
@@ -214,13 +198,6 @@ kbd {
   text-decoration: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fade {
-    animation-duration: 0.01s;
-    animation-delay: 0s;
-  }
-}
-
 .bank {
   display: inline-flex;
   align-items: center;
@@ -248,9 +225,7 @@ kbd {
   background: #a50f2c;
 }
 
-/* ------------------------------------------------------------------------ */
-/*  Poker table HUD                                                          */
-/* ------------------------------------------------------------------------ */
+/* Poker table HUD */
 
 .bank-table {
   color: rgba(250, 246, 236, 0.8);
@@ -290,16 +265,6 @@ button.btn {
 .act:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-.btn.ghost {
-  background: rgba(18, 7, 9, 0.8);
-  color: var(--ivory);
-}
-
-.btn.ghost:hover {
-  background: var(--brass);
-  color: var(--carpet);
 }
 
 /* status at the top of the view */
@@ -440,11 +405,17 @@ button.btn {
 }
 
 /* action log */
-.log {
+.right-col {
   position: absolute;
   top: 3.8rem;
   right: clamp(0.75rem, 3vw, 2rem);
-  width: min(15rem, 38vw);
+  display: grid;
+  gap: 0.4rem;
+  width: min(14.5rem, 38vw);
+  pointer-events: none;
+}
+
+.log {
   pointer-events: none;
 }
 
@@ -586,8 +557,7 @@ button.btn {
   gap: 0.4rem;
 }
 
-.sizes,
-.quick {
+.sizes {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
@@ -636,61 +606,9 @@ button.btn {
   -webkit-user-select: text;
 }
 
-/* buy-in / rebuy dialog */
-.dialog {
-  position: absolute;
-  bottom: 1rem;
-  left: 50%;
-  display: grid;
-  gap: 0.6rem;
-  width: min(30rem, calc(100% - 1.5rem));
-  max-height: calc(100% - 5rem);
-  padding: 1rem 1.25rem;
-  overflow-y: auto;
-  transform: translateX(-50%);
-  border: 2px solid var(--brass);
-  border-radius: 0.75rem;
-  background: rgba(18, 7, 9, 0.9);
-  pointer-events: auto;
-}
-
-.dialog h2 {
-  margin: 0;
-  font: 600 1.35rem var(--serif);
-  color: var(--brass);
-}
-
-.dialog p {
-  margin: 0;
-  line-height: 1.4;
-}
-
-.dialog .speaker {
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgba(250, 246, 236, 0.6);
-}
-
-.dialog .error {
-  color: #ff9a8a;
-  font-weight: 600;
-}
-
-.dialog-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
-
-.dialog-actions .btn {
-  flex: 1 1 8rem;
-  cursor: pointer;
-}
-
 @media (max-width: 700px) {
   .table-hud {
-    top: 3.3rem;
+    top: 6.7rem;
     min-height: 6.4rem;
     gap: 0.2rem;
     padding: 0.35rem 0.6rem;
@@ -726,11 +644,22 @@ button.btn {
     min-height: 4.2rem;
   }
 
-  .log {
-    top: 11rem;
-    right: auto;
+  .right-col {
+    display: contents;
+  }
+
+  .right-col app-tournament-hud {
+    position: absolute;
+    top: 3.1rem;
+    right: 0.5rem;
     left: 0.5rem;
-    width: 11.5rem;
+  }
+
+  .log {
+    position: absolute;
+    top: 14.4rem;
+    right: 0.5rem;
+    width: 10.5rem;
   }
 
   .log li {
@@ -837,8 +766,8 @@ button.btn {
   font-style: normal;
   font-weight: 800;
 }
-@media (max-width: 640px) {
-  .stacks { top: 3.4rem; padding: 0.35rem 0.45rem; }
+@media (max-width: 700px) {
+  .stacks { top: 14.4rem; width: 10rem; padding: 0.35rem 0.45rem; }
   .stack-row { font-size: 0.75rem; }
 }
 
@@ -868,3 +797,19 @@ button.btn {
 .death.over { background: #000; pointer-events: auto; }
 .death h2 { margin: 0; font-family: Georgia, serif; font-size: clamp(2rem, 7vw, 4.5rem); letter-spacing: 0.2em; text-transform: uppercase; color: #c01818; }
 .death p { margin: 0.8rem 0 0; opacity: 0.85; }
+
+/* tournament additions */
+.stack-row.winner { opacity: 1; border-left-color: var(--brass); }
+.stack-row.out .amt { font-size: 0.72rem; letter-spacing: 0.08em; }
+.stack-row .first { margin-right: 0.35rem; font-style: normal; font-size: 0.68rem; letter-spacing: 0.06em; color: var(--brass); }
+.lead { margin-left: 0.3rem; color: var(--brass); font-style: normal; }
+.tilt-note.berserk { font-weight: 800; letter-spacing: 0.14em; color: #ff5a3c; }
+.stats dd small { display: block; font: 500 0.68rem system-ui, sans-serif; color: rgba(250, 246, 236, 0.7); }
+.stats .short dd, .stats .short dd small { color: #ffb85c; }
+@media (max-width: 700px) {
+  .hud.top { gap: 0.4rem; padding-top: 0.5rem; padding-bottom: 0.3rem; }
+  .back, .bank, .standup { white-space: nowrap; font-size: 0.8rem; }
+  .back, .bank { padding: 0.25rem 0.5rem; }
+  .bank strong { font-size: 0.95rem; }
+  .standup { min-height: 2rem; padding: 0 0.7rem; }
+}

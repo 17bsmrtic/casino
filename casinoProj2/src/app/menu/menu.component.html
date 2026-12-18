@@ -1,20 +1,39 @@
-<main class="lobby">
-  <header class="intro">
-    <h1>Bens Casino</h1>
-    <p>Choose a game to play.</p>
-  </header>
+<main class="title-screen">
+  <!-- Blender render: the Tilt Monster losing it over a pot of chips -->
+  <img class="backdrop" src="assets/menu-bg.jpg" alt="" width="1920" height="1080" fetchpriority="high" />
+  <div class="rage" aria-hidden="true"></div>
+  <div class="shade" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
 
-  <nav aria-label="Games">
-    <ul class="games">
-      @for (game of games; track game.id) {
-        <li>
-          <a class="game" [routerLink]="game.path">
-            <span class="emblem" aria-hidden="true">{{ game.emblem }}</span>
-            <span class="name">{{ game.name }}</span>
-            <span class="desc">{{ game.description }}</span>
-          </a>
-        </li>
-      }
-    </ul>
-  </nav>
+  <!-- rough, chipped edges for the lettering -->
+  <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <filter id="grit" x="-4%" y="-6%" width="108%" height="112%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" result="noise" />
+      <feColorMatrix in="noise" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  9 0 0 0 -2.35" result="holes" />
+      <feComposite in="SourceGraphic" in2="holes" operator="in" />
+    </filter>
+  </svg>
+
+  <section class="hero">
+    <h1 class="logo">
+      <span class="word casino">Casino</span>
+      <span class="word chaos">Chaos</span>
+    </h1>
+    <p class="tag"><span aria-hidden="true">&spades;</span> Texas Hold&rsquo;em <span class="dot" aria-hidden="true">&bull;</span> Don&rsquo;t tilt the monster</p>
+
+    <nav class="actions" aria-label="Main menu">
+      <a class="start" routerLink="/casino-floor">
+        <span class="spread" aria-hidden="true">
+          <span class="card" style="--x: 0em; --y: 1.1em; --r: -15deg" data-r="A" data-s="&spades;"></span>
+          <span class="card" style="--x: 4.7em; --y: 0.2em; --r: -7deg" data-r="K" data-s="&spades;"></span>
+          <span class="card" style="--x: 9.5em; --y: 1em; --r: 4deg" data-r="Q" data-s="&spades;"></span>
+          <span class="card" style="--x: 14.2em; --y: 0.1em; --r: 11deg" data-r="J" data-s="&spades;"></span>
+          <span class="card" style="--x: 18.8em; --y: 1.2em; --r: 19deg" data-r="10" data-s="&spades;"></span>
+        </span>
+        <span class="label">Start Game</span>
+      </a>
+    </nav>
+  </section>
+
+  <p class="hint" aria-hidden="true">Press Enter</p>
 </main>
