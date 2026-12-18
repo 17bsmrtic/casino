@@ -817,3 +817,9 @@ button.btn {
 .armor-flash{position:absolute;inset:0;z-index:30;pointer-events:none;background:radial-gradient(circle,rgba(190,200,215,.55),rgba(190,200,215,.12) 60%,transparent);animation:armor-hit .9s ease-out forwards}
 @keyframes armor-hit{from{opacity:1}to{opacity:0}}
 @media (prefers-reduced-motion:reduce){.armor-flash{animation-duration:.3s}}
+
+.log li.result{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.log .mini{display:flex;flex:none;gap:.2rem}
+.pcard.tiny{width:1.5rem;height:2.1rem;border-radius:.22rem;box-shadow:0 1px 3px rgba(0,0,0,.6)}
+.pcard.tiny .rank{top:.1rem;left:.16rem;font-size:.62rem}
+.pcard.tiny .suit{margin-top:.5rem;font-size:.95rem}

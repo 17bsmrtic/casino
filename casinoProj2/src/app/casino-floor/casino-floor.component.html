@@ -115,10 +115,19 @@
         <ul>
           @for (line of log(); track line.id) {
             <li [class.hand]="line.kind === 'hand'" [class.result]="line.kind === 'result'">
-              @if (line.who) {
-                <b>{{ line.who }}</b>
+              <span class="txt">
+                @if (line.who) {
+                  <b>{{ line.who }}</b>
+                }
+                {{ line.text }}
+              </span>
+              @if (line.cards; as cs) {
+                <span class="mini" [attr.aria-label]="'Cards: ' + cs[0].rank + cs[0].suit + ' ' + cs[1].rank + cs[1].suit">
+                  @for (c of cs; track $index) {
+                    <span class="pcard tiny" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></span>
+                  }
+                </span>
               }
-              {{ line.text }}
             </li>
           }
         </ul>

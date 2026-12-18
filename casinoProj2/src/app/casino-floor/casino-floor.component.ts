@@ -67,6 +67,8 @@ interface ShowdownRow {
 
 interface LogLine {
   id: number;
+  /** The winner's two cards, shown next to a "wins" line. */
+  cards?: CardFace[];
   kind: 'action' | 'hand' | 'result';
   who: string;
   text: string;
@@ -574,7 +576,9 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       if (w.won <= 0) continue;
       const hand = showdown.find((sd) => sd.seat === w.seat)?.handName;
       const who = w.seat === 'player' ? 'You' : SEAT_NAME[w.seat];
-      this.pushLog('result', who, `${w.seat === 'player' ? 'win' : 'wins'} ${w.won}${hand ? ` with ${hand}` : ''}`);
+      const sd = showdown.find((x) => x.seat === w.seat);
+      const cards = sd ? [faceOf(sd.hole[0]), faceOf(sd.hole[1])] : w.seat === 'player' && this.holeCards().length === 2 ? this.holeCards() : undefined;
+      this.pushLog('result', who, `${w.seat === 'player' ? 'win' : 'wins'} ${w.won}${hand ? ` with ${hand}` : ''}`, cards);
     }
   }
 
@@ -637,8 +641,8 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.pokerStage.set('finished');
   }
 
-  private pushLog(kind: LogLine['kind'], who: string, text: string): void {
-    const line: LogLine = { id: ++this.logId, kind, who, text };
+  private pushLog(kind: LogLine['kind'], who: string, text: string, cards?: CardFace[]): void {
+    const line: LogLine = { id: ++this.logId, kind, who, text, ...(cards ? { cards } : {}) };
     this.log.update((l) => [...l, line].slice(-6));
   }
 }
