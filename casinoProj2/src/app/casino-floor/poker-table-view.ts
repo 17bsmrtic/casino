@@ -989,6 +989,12 @@ export class PokerTableView {
     else if (record.kind === 'fold' && this.arms[seat]) this.startGesture(seat, 'fold');
   }
 
+  /** The Fox steals a card from the human and swaps it for one of his: he gloats in a bubble. */
+  onCardSwap(thief: SeatId): void {
+    if (this.idle || this.out[thief]) return;
+    this.bubbles[thief].show('Fair trade, friend!', 3.2);
+  }
+
   onDealer(text: string): void {
     this.dealerBubble.show(text, Math.min(7, 2.5 + text.length * 0.05));
   }

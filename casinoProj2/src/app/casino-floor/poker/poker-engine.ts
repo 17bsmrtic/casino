@@ -131,6 +131,16 @@ export class HandEngine {
   }
   views(): SeatView[] { return this.p.map(q => ({ seat: q.seat, stack: q.stack, bet: q.bet, total: q.total, folded: q.folded, allIn: q.allIn })); }
   holeOf(seat: SeatId): [Card, Card] { const h = this.get(seat).hole; return [h[0], h[1]]; }
+  /** Swap one hole card of `a` with one of `b` (only valid before anybody has acted: the Fox's trick). Returns the two cards that moved: [from a, from b]. */
+  swapHole(a: SeatId, ia: 0 | 1, b: SeatId, ib: 0 | 1): [Card, Card] {
+    const pa = this.get(a);
+    const pb = this.get(b);
+    const ca = pa.hole[ia];
+    const cb = pb.hole[ib];
+    pa.hole[ia] = cb;
+    pb.hole[ib] = ca;
+    return [ca, cb];
+  }
   stackOf(seat: SeatId): number { return this.get(seat).stack; }
   has(seat: SeatId): boolean { return this.p.some(q => q.seat === seat); }
 

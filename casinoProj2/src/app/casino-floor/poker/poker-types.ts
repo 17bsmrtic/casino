@@ -324,6 +324,12 @@ export interface PokerEvents {
   blinds(level: BlindLevel, next: BlindLevel | null): void;
   /** The Tilt Monster takes the shot victim's whole stack. Fired at KILL_TIMELINE.down after `shot`; snapshots from then on show the moved chips. */
   loot(shooter: SeatId, victim: SeatId, amount: number): void;
+  /**
+   * The Fox's trick: before the first bet of a hand he steals one of the human's hole cards and swaps it for one of his own.
+   * `taken` = the card he took from the human, `given` = the card the human got instead. The snapshot's `hole` already shows the new hand.
+   * Fired while the game waits ~FOX_SWAP_MS before the betting starts. Optional for listeners.
+   */
+  cardSwap?(thief: SeatId, victim: SeatId, taken: Card, given: Card): void;
   /** The tournament is over for the human: he won, busted out, or was shot. Fired exactly once per tournament (never on standUp). The wallet is credited by the UI from `humanPrize`. */
   tournamentOver(result: TournamentResult): void;
   /** The Tilt Monster's bar changed. `level` is the new value 0..1, `delta` the change (negative = he calmed down), `cause` who/what moved it (null = time passing), `reason` a short caption, e.g. "Beaten by You". */

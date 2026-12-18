@@ -9,10 +9,10 @@
 import {
   ActionRecord, BLIND_LEVELS, BLIND_LEVEL_MS, BlindLevel, Card, EliminationKind, IPokerGame, KILL_MS, KILL_TIMELINE, PRIZES, PRIZE_POOL, Phase,
   PlayerAction, PokerAI, PokerEvents, PokerSnapshot, ENTRANTS, ENTRY_FEE, SEAT_NAME, SEAT_ORDER, STARTING_STACK, SeatId, SeatState,
-  ShowdownResult, StandingRow, TILT_SEAT, TournamentContext, TournamentResult, TournamentState, blindLevelOf, cardName, prizeFor,
+  ShowdownResult, StandingRow, TILT_SEAT, TournamentContext, TournamentResult, TournamentState, blindLevelOf, cardName, prizeFor, rankOf,
 } from './poker-types';
 import { HandEngine, HandResults } from './poker-engine';
-import { categoryOf, evaluate } from './poker-eval';
+import { categoryOf, evaluate, preflopPercentile } from './poker-eval';
 import { TILT, TiltMeter } from './poker-tilt';
 
 export type AISeatId = Exclude<SeatId, 'player'>;
@@ -115,6 +115,15 @@ const ordinal = (n: number): string => {
 
 type ArmorState = 'none' | 'ready' | 'broken';
 
+/** The Fox's trick: with a bad starting hand he sometimes steals one of the human's hole cards (at most twice per tournament). */
+export const FOX_SWAP_CHANCE = 0.1;
+// export const FOX_SWAP_CHANCE = 0.5;
+export const FOX_SWAP_MAX = 2;
+/** Preflop percentile (0 = best hand, 1 = worst): hands worse than this count as bad. */
+export const FOX_BAD_HAND = 0.62;
+/** The game waits this long after the swap so the player can see the new card before the betting starts. */
+export const FOX_SWAP_MS = 2600;
+
 interface KillPlan {
   victim: SeatId;
   kind: 'bar' | 'desperation';
@@ -167,6 +176,8 @@ export class PokerGame implements IPokerGame {
   private armor: ArmorState = 'none';
   /** The shot that the armor stopped (the game is frozen for KILL_MS like for a real shot). */
   private blockedPlan: KillPlan | null = null;
+  /** How many times the Fox has stolen a card in this tournament. */
+  private foxSwaps = 0;
 
   constructor(private events: PokerEvents, private ais: Record<AISeatId, PokerAI>, options?: Partial<PokerOptions>) {
     this.o = { ...defaultOptions(), ...(options ?? {}) };
@@ -200,6 +211,7 @@ export class PokerGame implements IPokerGame {
     this.killVictim = null;
     this.blockedPlan = null;
     this.armor = options?.armor ? 'ready' : 'none'; // a new tournament repairs the armor
+    this.foxSwaps = 0;
     this.desperationVictim = null;
     this.stacks = this.freshStacks();
     // test hook: seats that start with no chips are not in the tournament (they take the worst places)
@@ -381,10 +393,37 @@ export class PokerGame implements IPokerGame {
     this.events.dealt(this.button, this.handNumber);
     this.events.dealer('Cards in the air.');
     this.later(this.o.dealMs, () => {
+      if (this.tryFoxSwap()) return;
       this.phase = 'betting';
       this.proceed();
     });
     this.emitSnapshot();
+  }
+
+  /**
+   * The Fox's trick. Before the first bet, if the Fox holds a bad hand and still has swaps left, there is a small chance that he steals a random
+   * hole card of the human and gives him his worse card instead. Returns true when it happened (the game then waits FOX_SWAP_MS and carries on).
+   */
+  private tryFoxSwap(): boolean {
+    const eng = this.engine;
+    if (!eng || this.disposed || this.foxSwaps >= FOX_SWAP_MAX) return false;
+    if (!eng.has('fox') || !eng.has('player') || !this.handPlayers.includes('fox') || !this.handPlayers.includes('player')) return false;
+    const mine = eng.holeOf('fox');
+    if (preflopPercentile(mine[0], mine[1]) < FOX_BAD_HAND) return false;
+    if (this.o.rng() >= FOX_SWAP_CHANCE) return false;
+    const foxIdx: 0 | 1 = rankOf(mine[0]) <= rankOf(mine[1]) ? 0 : 1; // he gives away his worse card
+    const humanIdx: 0 | 1 = this.o.rng() < 0.5 ? 0 : 1;
+    const [given, taken] = eng.swapHole('fox', foxIdx, 'player', humanIdx);
+    this.foxSwaps++;
+    this.message = 'The Fox swaps one of your cards with his!';
+    this.events.dealer('The Fox slips a card out of your hand.');
+    this.events.cardSwap?.('fox', 'player', taken, given);
+    this.later(FOX_SWAP_MS, () => {
+      this.phase = 'betting';
+      this.proceed();
+    });
+    this.emitSnapshot();
+    return true;
   }
 
   /** Decides what happens next: finish, reveal a street, or ask somebody to act. Always ends with a snapshot or a schedule. */
@@ -783,6 +822,7 @@ export class PokerGame implements IPokerGame {
 
   /** Back to the empty table: the human is gone (quit or killed). Everything but the AI bodies of the shot is reset; sitDown() does the rest. */
   private resetToAway(): void {
+    this.foxSwaps = 0;
     this.killVictim = null;
     this.blockedPlan = null;
     this.desperationVictim = null;

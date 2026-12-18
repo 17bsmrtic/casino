@@ -137,7 +137,7 @@
     <section class="player-hud" aria-label="Your hand">
       <div class="status-row">
         <div class="hole" aria-label="Your cards">
-          @for (c of holeCards(); track $index) {
+          @for (c of holeCards(); track c.rank + c.suit) {
             <div class="pcard big" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></div>
           }
         </div>

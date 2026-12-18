@@ -309,6 +309,12 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
                   blocked ? 'shoots you, but your body armor stops it!' : victim === 'player' ? 'shoots you!' : `shoots ${SEAT_NAME[victim]}`,
                 ),
               ),
+            cardSwap: (thief, _victim, taken, given) =>
+              this.zone.run(() => {
+                const t = faceOf(taken);
+                const g = faceOf(given);
+                this.pushLog('result', SEAT_NAME[thief], `steals your ${t.rank}${t.suit} and slips you his ${g.rank}${g.suit}!`, [g]);
+              }),
             playerKilled: () => this.zone.run(() => this.onPlayerKilled()),
           },
         });
