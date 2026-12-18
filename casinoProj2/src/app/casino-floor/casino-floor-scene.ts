@@ -534,7 +534,7 @@ export class CasinoFloorScene {
       },
       cardSwap: (thief, victim, taken, given) => {
         if (!live()) return;
-        this.pokerView?.onCardSwap(thief);
+        this.pokerView?.onCardSwap(thief, taken, given);
         ui?.cardSwap?.(thief, victim, taken, given);
       },
       dealer: (text) => {

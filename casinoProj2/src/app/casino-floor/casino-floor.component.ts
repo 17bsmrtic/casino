@@ -185,8 +185,11 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     const s = this.snap()?.street ?? 'preflop';
     return s === 'preflop' ? 'Pre-flop' : s.charAt(0).toUpperCase() + s.slice(1);
   });
+  /** While the Fox's arm is on its way to steal a card, the HUD keeps showing the cards as they were until the swap happens on the table. */
+  private readonly swapHold = signal<readonly [number, number] | null>(null);
+  private swapHoldTimer: ReturnType<typeof setTimeout> | null = null;
   protected readonly holeCards = computed<CardFace[]>(() => {
-    const hole = this.me()?.hole;
+    const hole = this.swapHold() ?? this.me()?.hole;
     return hole ? [faceOf(hole[0]), faceOf(hole[1])] : [];
   });
   protected readonly boardSlots = computed<Array<CardFace | null>>(() => {
@@ -311,6 +314,16 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
               ),
             cardSwap: (thief, _victim, taken, given) =>
               this.zone.run(() => {
+                // the event comes before the snapshot with the new cards: hold the old ones until the Fox's hand makes the swap
+                const old = this.me()?.hole;
+                if (thief === 'fox' && old) {
+                  this.swapHold.set([old[0], old[1]]);
+                  if (this.swapHoldTimer) clearTimeout(this.swapHoldTimer);
+                  this.swapHoldTimer = setTimeout(() => {
+                    this.swapHoldTimer = null;
+                    this.zone.run(() => this.swapHold.set(null));
+                  }, 1250);
+                }
                 const t = faceOf(taken);
                 const g = faceOf(given);
                 this.pushLog('result', SEAT_NAME[thief], `steals your ${t.rank}${t.suit} and slips you his ${g.rank}${g.suit}!`, [g]);
@@ -337,6 +350,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.resizeObserver?.disconnect();
     this.loadingScreen.finish();
     if (this.showdownTimer) clearTimeout(this.showdownTimer);
+    if (this.swapHoldTimer) clearTimeout(this.swapHoldTimer);
     if (this.respawnTimer) clearTimeout(this.respawnTimer);
     if (this.bannerTimer) clearTimeout(this.bannerTimer);
     // leaving the page mid-tournament forfeits the entry: nothing goes back to the wallet

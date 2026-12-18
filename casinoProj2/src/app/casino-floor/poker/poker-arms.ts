@@ -69,6 +69,9 @@ export interface ArmRig {
   readonly stretch: number;
   /** True if the last target was farther than `reach` (hand was clamped). */
   readonly clamped: boolean;
+  /** Changes how far the arm may telescope (1 = rigid). `null` restores the character's own limit. For cartoon tricks, e.g. the
+   *  Fox's arm stretching across the table to steal a card. */
+  setMaxStretch(s: number | null): void;
 }
 
 export interface ArmRigOptions {
@@ -125,6 +128,7 @@ export function createArmRig(
   if (options.maxStretch !== undefined) def.maxStretch = Math.max(1, options.maxStretch);
   if (options.flatten !== undefined) def.flatten = Math.min(1, Math.max(0, options.flatten));
   const applyLean = options.applyLean !== false;
+  const defaultStretch = def.maxStretch;
 
   // --- locate the arm meshes -------------------------------------------------------------------
   model.updateMatrixWorld(true);
@@ -349,6 +353,9 @@ export function createArmRig(
       _v1.transformDirection(rigRoot.matrixWorld);
       aimInv.copy(frame.matrixWorld).invert();
       return out.copy(_v1.transformDirection(aimInv));
+    },
+    setMaxStretch(s) {
+      def.maxStretch = s === null ? defaultStretch : Math.max(1, s);
     },
     setGrip(amount) {
       grip = Math.min(1, Math.max(0, amount));

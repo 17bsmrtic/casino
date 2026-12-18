@@ -123,6 +123,32 @@ interface Gesture {
   betAfter: number;
 }
 
+/** The Fox's card steal: his arm stretches across the table, swaps one of the human's hole cards for one of his, and snaps back. */
+interface Steal {
+  /** seconds since the steal began (< 0: waiting for the dealt cards to land) */
+  t: number;
+  /** the human's slot that holds the stolen card, the Fox's slot whose card he hands over */
+  pSlot: number;
+  fSlot: number;
+  taken: Card;
+  given: Card;
+  /** where the two cards lie (table space) and their yaw */
+  p: THREE.Vector3;
+  pYaw: number;
+  f: THREE.Vector3;
+  fYaw: number;
+  /** the hand when the steal began */
+  start: THREE.Vector3;
+  picked: boolean;
+  swapped: boolean;
+  laid: boolean;
+}
+
+/** Timeline of the steal (seconds): hand up over his own card, pick it up, whip across, swap, whip back, lay it down, rest. */
+const STEAL = { up: 0.3, pick: 0.45, go: 1.05, drop: 1.25, swap: 1.15, back: 1.95, lay: 2.15, rest: 2.45 } as const;
+/** How far the Fox's rubber arm may telescope while stealing. */
+const STEAL_STRETCH = 9;
+
 interface Flight {
   carry: ChipCarry;
   amount: number;
@@ -499,6 +525,9 @@ export class PokerTableView {
   private readonly gestures = new Map<SeatId, Gesture>();
   /** Seats whose arm somebody else is driving right now (the Tilt Monster while he shoots): their gestures are paused. */
   private readonly armBusy: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  /** The Fox's card steal in progress (see onCardSwap). */
+  private steal: Steal | null = null;
+  private readonly stealPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Shot dead: no cards, no chips in play, no bubbles, never reaches for chips again until the table is reset. */
   private readonly dead: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
   /** Seconds since the shot event for the victim (-1 = nobody). The leftovers on the table vanish when the death is over. */
@@ -780,6 +809,7 @@ export class PokerTableView {
     this.tiltBubble.update(dt);
     if (this.gestures.size > 0) this.stepGestures(dt);
     if (this.flights.length > 0) this.stepFlights(dt);
+    if (this.steal) this.stepSteal(dt);
     this.stepDead(dt);
   }
 
@@ -989,10 +1019,164 @@ export class PokerTableView {
     else if (record.kind === 'fold' && this.arms[seat]) this.startGesture(seat, 'fold');
   }
 
-  /** The Fox steals a card from the human and swaps it for one of his: he gloats in a bubble. */
-  onCardSwap(thief: SeatId): void {
+  /**
+   * The Fox steals a card from the human (event `cardSwap`): his arm stretches like rubber across the table, he puts his own
+   * card down in front of the human, snatches the human's card (`taken`) and carries it back to his place. The snapshot that
+   * follows already holds the new cards: the two hole spots involved are left to this animation until it is over.
+   */
+  onCardSwap(thief: SeatId, taken?: Card, given?: Card): void {
     if (this.idle || this.out[thief]) return;
     this.bubbles[thief].show('Fair trade, friend!', 3.2);
+    const rig = this.arms[thief];
+    if (thief !== 'fox' || !rig || this.dead.fox || taken === undefined || given === undefined) return;
+    const ps = this.hole.player;
+    const fs = this.hole.fox;
+    if (!ps[0].shown || !ps[1].shown || !fs[0].shown) return;
+    this.endSteal();
+    const pSlot = ps[1].card === taken ? 1 : 0;
+    const p = ps[pSlot];
+    const f = fs[0];
+    this.steal = {
+      t: -0.05,
+      pSlot,
+      fSlot: 0,
+      taken,
+      given,
+      p: new THREE.Vector3(p.tx, p.ty, p.tz),
+      pYaw: p.tYaw,
+      f: new THREE.Vector3(f.tx, f.ty, f.tz),
+      fYaw: f.tYaw,
+      start: rig.getHandPosition(new THREE.Vector3()),
+      picked: false,
+      swapped: false,
+      laid: false,
+    };
+    this.armBusy.fox = true;
+    rig.setMaxStretch(STEAL_STRETCH);
+  }
+
+  /** Stops the steal (finished, or the hand / table was reset under it) and gives the Fox his arm back. */
+  private endSteal(): void {
+    if (!this.steal) return;
+    this.steal = null;
+    const rig = this.arms.fox;
+    this.armBusy.fox = false;
+    if (!rig) return;
+    rig.setMaxStretch(null);
+    if (!this.dead.fox && !this.out.fox) this.poseRest('fox');
+  }
+
+  private stepSteal(dt: number): void {
+    const st = this.steal;
+    const rig = this.arms.fox;
+    if (!st || !rig || this.dead.fox || this.out.fox || this.idle) {
+      this.endSteal();
+      return;
+    }
+    const ps = this.hole.player;
+    const pSlot = ps[st.pSlot];
+    const fSlot = this.hole.fox[st.fSlot];
+    // the cards must have landed before he goes for them
+    if (st.t < 0 && (pSlot.t < 1 || fSlot.t < 1)) return;
+    st.t += dt;
+    const t = st.t;
+    if (t < 0) return;
+    const TOPC = this.TOP + 0.012; // palm flat on a card
+    const target = this.tmpA;
+    const above = (v: THREE.Vector3, h: number, out: THREE.Vector3) => out.set(v.x, TOPC + h, v.z);
+    const lerpV = (a: THREE.Vector3, b: THREE.Vector3, u: number, arc: number, out: THREE.Vector3) =>
+      out.set(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u + arc * Math.sin(Math.PI * u), a.z + (b.z - a.z) * u);
+    const A = above(st.f, 0.12, this.stealPts[0]);
+    const B = above(st.f, 0, this.stealPts[1]);
+    const P = above(st.p, 0, this.stealPts[2]);
+    const P2 = above(st.p, 0.08, this.stealPts[3]);
+    let lean = 0;
+    let grip = 0;
+    if (t < STEAL.up) {
+      lerpV(st.start, A, easeInOut(t / STEAL.up), 0, target);
+    } else if (t < STEAL.pick) {
+      const u = easeInOut((t - STEAL.up) / (STEAL.pick - STEAL.up));
+      lerpV(A, B, u, 0, target);
+      grip = u * 0.7;
+    } else if (t < STEAL.go) {
+      // the whip across the table: a fast arc that slows down over the human's card
+      const u = clamp01((t - STEAL.pick) / (STEAL.go - STEAL.pick));
+      const e = 1 - Math.pow(1 - u, 3);
+      lerpV(B, P2, e, 0.32, target);
+      lean = e;
+      grip = 0.7;
+    } else if (t < STEAL.drop) {
+      const u = (t - STEAL.go) / (STEAL.drop - STEAL.go);
+      lerpV(P2, P, Math.sin(Math.PI * u), 0, target); // down to the card and straight back up
+      lean = 1;
+      grip = 0.7;
+    } else if (t < STEAL.back) {
+      const u = easeInOut((t - STEAL.drop) / (STEAL.back - STEAL.drop));
+      lerpV(P2, A, u, 0.3, target);
+      lean = 1 - u;
+      grip = 0.8;
+    } else if (t < STEAL.lay) {
+      const u = easeInOut((t - STEAL.back) / (STEAL.lay - STEAL.back));
+      lerpV(A, B, Math.sin(Math.PI * 0.5 * u), 0, target);
+      grip = 0.8 * (1 - u);
+    } else if (t < STEAL.rest) {
+      const u = easeInOut((t - STEAL.lay) / (STEAL.rest - STEAL.lay));
+      lerpV(B, this.restPoint('fox', this.tmpB), u, 0.04, target);
+    } else {
+      this.endSteal();
+      return;
+    }
+    if ((this.gripCur.fox ?? 0) !== grip) {
+      this.gripCur.fox = grip;
+      rig.setGrip(grip);
+    }
+    rig.setPose(target, 1, lean * 0.8);
+    const hand = rig.getHandPosition(this.tmpB);
+
+    // his own card rides in his fingers (face down) until the swap; then the human's card does (face up, flipping over)
+    if (!st.picked && t >= STEAL.pick - 0.03) st.picked = true;
+    if (!st.swapped && t >= STEAL.swap) {
+      st.swapped = true;
+      // the human gets the Fox's card: it lies where the stolen one was, face down, and flips over
+      pSlot.card = st.given;
+      pSlot.faceUp = true;
+      pSlot.front.material = this.faceMaterial(st.given);
+      pSlot.t = 1;
+      pSlot.tx = st.p.x;
+      pSlot.ty = st.p.y;
+      pSlot.tz = st.p.z;
+      pSlot.tYaw = st.pYaw;
+      pSlot.tFlip = 0;
+      // what he carries away now shows the stolen card
+      fSlot.front.material = this.faceMaterial(st.taken);
+    }
+    if (st.swapped && t < STEAL.swap + 0.35) {
+      const u = easeInOut((t - STEAL.swap) / 0.35);
+      pSlot.group.position.set(st.p.x, st.p.y + 0.05 * Math.sin(Math.PI * u), st.p.z);
+      pSlot.group.rotation.set(Math.PI * (1 - u), st.pYaw, 0);
+    } else if (st.swapped) {
+      pSlot.group.position.copy(st.p);
+      pSlot.group.rotation.set(0, st.pYaw, 0);
+    }
+    if (st.picked && !st.laid) {
+      fSlot.t = 1;
+      const going = !st.swapped;
+      const yu = going ? clamp01((t - STEAL.pick) / (STEAL.go - STEAL.pick)) : 1 - clamp01((t - STEAL.drop) / (STEAL.back - STEAL.drop));
+      const yaw = st.fYaw + (st.pYaw - st.fYaw) * yu;
+      // carried: his card face down; the stolen one face up first (look what I've got), turned face down on the way home
+      const flip = going ? Math.PI : Math.PI * clamp01((t - (STEAL.swap + 0.25)) / 0.35);
+      fSlot.group.position.set(hand.x, hand.y - 0.014, hand.z);
+      fSlot.group.rotation.set(flip, yaw, 0);
+      if (t >= STEAL.lay - 0.05) {
+        st.laid = true;
+        // back on his spot, face down: exactly what the snapshot says (his cards are hidden)
+        fSlot.front.material = this.backMat;
+        fSlot.card = -1;
+        fSlot.faceUp = false;
+        fSlot.group.position.copy(st.f);
+        fSlot.group.rotation.set(Math.PI, st.fYaw, 0);
+      }
+    }
   }
 
   onDealer(text: string): void {
@@ -1125,6 +1309,7 @@ export class PokerTableView {
   }
 
   private clearCards(): void {
+    this.endSteal();
     for (let i = 0; i < this.allSlots.length; i++) {
       const slot = this.allSlots[i];
       slot.shown = false;
@@ -1224,6 +1409,7 @@ export class PokerTableView {
     const slots = this.hole[seat];
     const l = this.layout[seat];
     if (st.dead || st.out) return 0; // a dead or eliminated seat is dealt nothing (what lies there vanishes when the death is over / he leaves)
+    if (this.steal && (seat === 'player' || seat === 'fox')) return 1; // the Fox's steal moves these cards itself
     const present = !st.folded && (st.inHand || st.hole !== null);
     if (!present) {
       if (st.folded && slots[0].shown && !slots[0].hideWhenDone && this.gestures.get(seat)?.kind !== 'fold') this.muck(seat);
