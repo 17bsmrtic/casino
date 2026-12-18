@@ -323,6 +323,34 @@ class CardSlot {
   tz = 0;
   tYaw = 0;
   tFlip = 0;
+  /** >= 0: the card flies face down and only turns over (to tFlip) this many seconds after it has landed: the human's own cards */
+  peek = -1;
+  private peekWait = 0;
+  private peekT = 1;
+
+  /** Still sliding or turning over. */
+  get busy(): boolean {
+    return this.shown && (this.t < 1 || this.peekT < 1);
+  }
+
+  /** After landing face down: a short wait, then the card is lifted at one edge and turned face up. */
+  private stepPeek(dt: number): void {
+    if (this.peekWait > 0) {
+      this.peekWait -= dt;
+      return;
+    }
+    this.peekT = Math.min(1, this.peekT + dt / 0.38);
+    const e = easeInOut(this.peekT);
+    const g = this.group;
+    g.position.y = this.ty + 0.035 * Math.sin(Math.PI * this.peekT);
+    g.rotation.x = Math.PI + (this.tFlip - Math.PI) * e;
+  }
+
+  /** Stops a pending turn-over (the card is being placed some other way). */
+  cancelPeek(): void {
+    this.peek = -1;
+    this.peekT = 1;
+  }
 
   constructor(geo: THREE.BufferGeometry, backMat: THREE.Material) {
     // yaw first, then the flip around the card's width axis
@@ -339,7 +367,11 @@ class CardSlot {
   }
 
   step(dt: number): void {
-    if (!this.shown || this.t >= 1) return;
+    if (!this.shown) return;
+    if (this.t >= 1) {
+      if (this.peekT < 1) this.stepPeek(dt);
+      return;
+    }
     if (this.delay > 0) {
       this.delay -= dt;
       if (this.delay > 0) return;
@@ -352,7 +384,13 @@ class CardSlot {
       this.fy + (this.ty - this.fy) * e + this.lift * Math.sin(Math.PI * this.t),
       this.fz + (this.tz - this.fz) * e,
     );
-    g.rotation.set(this.fFlip + (this.tFlip - this.fFlip) * e, this.fYaw + (this.tYaw - this.fYaw) * e, 0);
+    const flip = this.peek >= 0 ? this.fFlip : this.fFlip + (this.tFlip - this.fFlip) * e;
+    g.rotation.set(flip, this.fYaw + (this.tYaw - this.fYaw) * e, 0);
+    if (this.t >= 1 && this.peek >= 0) {
+      this.peekWait = this.peek;
+      this.peekT = 0;
+      this.peek = -1;
+    }
     if (this.t >= 1 && this.hideWhenDone) {
       this.shown = false;
       this.hideWhenDone = false;
@@ -527,6 +565,8 @@ export class PokerTableView {
   private readonly armBusy: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
   /** The Fox's card steal in progress (see onCardSwap). */
   private steal: Steal | null = null;
+  /** Hands are being shown (showdown, all-in run-out): only then do the human's cards lie face up on the table. */
+  private handsShown = false;
   private readonly stealPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Shot dead: no cards, no chips in play, no bubbles, never reaches for chips again until the table is reset. */
   private readonly dead: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
@@ -925,6 +965,7 @@ export class PokerTableView {
     }
     const newHand = s.handNumber !== this.handNumber;
     if (newHand) {
+      this.handsShown = false;
       this.handNumber = s.handNumber;
       this.clearCards();
       this.resetChipMotion();
@@ -968,6 +1009,9 @@ export class PokerTableView {
 
     const n = SEAT_ORDER.length;
     const bi = Math.max(0, SEAT_ORDER.indexOf(s.button));
+    // the human's own cards lie face down like everybody's; they are turned up only when hands are shown (showdown / all-in run-out)
+    // (sticky until the next hand: once shown they stay shown)
+    if (s.phase === 'showdown' || s.seats.some((o) => o.seat !== 'player' && o.hole !== null)) this.handsShown = true;
     let order = 0;
     for (let j = 1; j <= n; j++) {
       const seat = SEAT_ORDER[(bi + j) % n];
@@ -1077,7 +1121,7 @@ export class PokerTableView {
     const pSlot = ps[st.pSlot];
     const fSlot = this.hole.fox[st.fSlot];
     // the cards must have landed before he goes for them
-    if (st.t < 0 && (pSlot.t < 1 || fSlot.t < 1)) return;
+    if (st.t < 0 && (pSlot.busy || fSlot.busy)) return;
     st.t += dt;
     const t = st.t;
     if (t < 0) return;
@@ -1138,33 +1182,36 @@ export class PokerTableView {
     if (!st.swapped && t >= STEAL.swap) {
       st.swapped = true;
       // the human gets the Fox's card: it lies where the stolen one was, face down, and flips over
+      // (face down like it was: nobody at the table may see the human's cards)
+      const up = this.handsShown;
       pSlot.card = st.given;
-      pSlot.faceUp = true;
+      pSlot.faceUp = up;
       pSlot.front.material = this.faceMaterial(st.given);
       pSlot.t = 1;
       pSlot.tx = st.p.x;
       pSlot.ty = st.p.y;
       pSlot.tz = st.p.z;
       pSlot.tYaw = st.pYaw;
-      pSlot.tFlip = 0;
+      pSlot.tFlip = up ? 0 : Math.PI;
       // what he carries away now shows the stolen card
       fSlot.front.material = this.faceMaterial(st.taken);
     }
     if (st.swapped && t < STEAL.swap + 0.35) {
       const u = easeInOut((t - STEAL.swap) / 0.35);
-      pSlot.group.position.set(st.p.x, st.p.y + 0.05 * Math.sin(Math.PI * u), st.p.z);
-      pSlot.group.rotation.set(Math.PI * (1 - u), st.pYaw, 0);
+      // the Fox's card drops from his fingers onto the human's spot
+      pSlot.group.position.set(st.p.x, st.p.y + 0.03 * (1 - u), st.p.z);
+      pSlot.group.rotation.set(pSlot.tFlip, st.pYaw, 0);
     } else if (st.swapped) {
       pSlot.group.position.copy(st.p);
-      pSlot.group.rotation.set(0, st.pYaw, 0);
+      pSlot.group.rotation.set(pSlot.tFlip, st.pYaw, 0);
     }
     if (st.picked && !st.laid) {
       fSlot.t = 1;
       const going = !st.swapped;
       const yu = going ? clamp01((t - STEAL.pick) / (STEAL.go - STEAL.pick)) : 1 - clamp01((t - STEAL.drop) / (STEAL.back - STEAL.drop));
       const yaw = st.fYaw + (st.pYaw - st.fYaw) * yu;
-      // carried: his card face down; the stolen one face up first (look what I've got), turned face down on the way home
-      const flip = going ? Math.PI : Math.PI * clamp01((t - (STEAL.swap + 0.25)) / 0.35);
+      // carried face down both ways
+      const flip = Math.PI; // face down all the way: the Fox keeps what he took to himself
       fSlot.group.position.set(hand.x, hand.y - 0.014, hand.z);
       fSlot.group.rotation.set(flip, yaw, 0);
       if (t >= STEAL.lay - 0.05) {
@@ -1336,6 +1383,7 @@ export class PokerTableView {
     hide: boolean,
   ): void {
     const g = slot.group;
+    slot.cancelPeek();
     slot.card = card;
     slot.faceUp = faceUp;
     slot.front.material = card >= 0 ? this.faceMaterial(card) : this.backMat;
@@ -1415,7 +1463,8 @@ export class PokerTableView {
       if (st.folded && slots[0].shown && !slots[0].hideWhenDone && this.gestures.get(seat)?.kind !== 'fold') this.muck(seat);
       return 0;
     }
-    const faceUp = st.hole !== null;
+    // a seat's cards are face up when its hand is known: an AI's only when shown, the human's (always known to him) only when hands are shown
+    const faceUp = st.hole !== null && (seat !== 'player' || this.handsShown);
     for (let c = 0; c < 2; c++) {
       const slot = slots[c];
       const card = st.hole ? st.hole[c] : -1;
@@ -1903,6 +1952,7 @@ export class PokerTableView {
 
   private showIdle(): void {
     this.idle = true;
+    this.handsShown = false;
     this.handNumber = -1;
     this.clearCards();
     this.resetChipMotion();
