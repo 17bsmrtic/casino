@@ -72,7 +72,9 @@ const FRUIT_POS = new THREE.Vector3(-4.0, 0, -6.3); // the fruit wheel station, 
 const FRUIT_VIEW = new THREE.Vector3(-4.0, 1.7, -3.4);
 
 /** Seated at the poker table: eye height, and how far behind the chair centre (towards the doorway) the eyes sit. */
-const POKER_EYE_Y = 1.25;
+const POKER_EYE_Y = 1.37;
+/** Seated at the poker table the view narrows a little (a zoom), so the cards in the middle of the table are easy to read. */
+const POKER_ZOOM = 0.8;
 const POKER_EYE_BACK = 0.07;
 /** Where the player lands when standing up: behind the chair, facing the table. */
 const POKER_STAND_BACK = 1.3;
@@ -216,6 +218,9 @@ export class CasinoFloorScene {
   private pokerSeat = { x: 0, z: 0 };
   /** The player is in the poker chair (camera locked to it, walking disabled). */
   private seated = false;
+  /** camera field of view without / with the seated zoom (see POKER_ZOOM) */
+  private baseFov = 70;
+  private zoom = 1;
   private game: IPokerGame | null = null;
   private gameToken = 0;
   private pokerTable?: THREE.Group;
@@ -328,7 +333,8 @@ export class CasinoFloorScene {
     if (this.disposed || width < 1 || height < 1) return;
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
-    this.camera.fov = width / height < 1 ? 80 : 70;
+    this.baseFov = width / height < 1 ? 80 : 70;
+    this.camera.fov = this.baseFov * this.zoom;
     this.camera.updateProjectionMatrix();
   }
 
@@ -1093,6 +1099,14 @@ export class CasinoFloorScene {
     }
     this.camera.position.copy(this.pos);
     this.camera.position.y += Math.sin(this.bobPhase) * 0.022;
+    // the seated zoom eases in when he sits down at the poker table and out when he stands up
+    const zoomTo = this.seated ? POKER_ZOOM : 1;
+    if (Math.abs(zoomTo - this.zoom) > 0.0005) {
+      this.zoom += (zoomTo - this.zoom) * (1 - Math.exp(-4 * dt));
+      if (Math.abs(zoomTo - this.zoom) <= 0.0005) this.zoom = zoomTo;
+      this.camera.fov = this.baseFov * this.zoom;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
   }
 

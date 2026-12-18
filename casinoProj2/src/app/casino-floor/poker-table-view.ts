@@ -192,7 +192,9 @@ function roundedRect(g: CanvasRenderingContext2D, x: number, y: number, w: numbe
 /*  Card textures                                                             */
 /* -------------------------------------------------------------------------- */
 
-const PIP_COLS = { L: 56, C: 80, R: 104 };
+
+/** Pip columns (x) on a 256 px wide face. */
+const PIP_COLS = { L: 86, C: 128, R: 170 };
 /** Pip positions as [column, row 0..1] for the ranks 2 .. 10 (index 0 = deuce). */
 const PIPS: ReadonlyArray<ReadonlyArray<readonly ['L' | 'C' | 'R', number]>> = [
   [['C', 0], ['C', 1]],
@@ -206,30 +208,64 @@ const PIPS: ReadonlyArray<ReadonlyArray<readonly ['L' | 'C' | 'R', number]>> = [
   [['L', 0], ['R', 0], ['C', 0.17], ['L', 0.33], ['R', 0.33], ['L', 0.67], ['R', 0.67], ['C', 0.83], ['L', 1], ['R', 1]],
 ];
 
+/**
+ * A real playing-card face (poker deck style): rank and suit in two opposite corners, a bit larger than on a bridge deck
+ * so they can be made out across the table; pips laid out as on a real card (the lower half upside down), a big suit on
+ * an ace, a framed double-ended letter on the court cards.
+ */
 function drawCardFace(card: Card): HTMLCanvasElement {
-  const W = 160;
-  const H = 224;
+  const W = 256;
+  const H = 358;
   const [canvas, g] = makeCanvas(W, H);
-  g.fillStyle = '#fbf8ee';
-  roundedRect(g, 2, 2, W - 4, H - 4, 14);
+  g.fillStyle = '#fdfbf4';
+  roundedRect(g, 2, 2, W - 4, H - 4, 18);
   g.fill();
-  g.strokeStyle = '#c9c3b0';
-  g.lineWidth = 4;
+  g.strokeStyle = '#cfc8b6';
+  g.lineWidth = 3;
   g.stroke();
 
-  const color = isRedSuit(card) ? '#b3122f' : '#101010';
+  const red = isRedSuit(card);
+  const color = red ? '#a50012' : '#000000';
   const rank = rankOf(card);
   const label = rank === 8 ? '10' : RANK_CHARS[rank];
   const suit = SUIT_CHARS[suitOf(card)];
   g.fillStyle = color;
+  g.strokeStyle = color;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  // every rank and suit is filled and outlined in its own colour: thicker, darker strokes that still read across the table
+  const ink = (text: string, x: number, y: number, weight = 4) => {
+    g.lineWidth = weight;
+    g.fillText(text, x, y);
+    g.strokeText(text, x, y);
+  };
 
+  // a glyph, upside down when it sits in the lower half (as printed on real cards)
+  const glyph = (text: string, x: number, y: number, font: string, flip: boolean) => {
+    g.save();
+    g.translate(x, y);
+    if (flip) g.rotate(Math.PI);
+    g.font = font;
+    ink(text, 0, 0);
+    g.restore();
+  };
+
+  // corner indices: top left, and bottom right turned round
   const corner = () => {
-    g.font = '700 38px Georgia, serif';
-    g.fillText(label, 25, 30);
-    g.font = '34px Georgia, serif';
-    g.fillText(suit, 25, 64);
+    g.save();
+    if (label.length > 1) {
+      g.translate(32, 44);
+      g.scale(0.78, 1);
+      g.font = '700 62px Georgia, serif';
+      ink(label, 0, 0, 5);
+    } else {
+      g.font = '700 62px Georgia, serif';
+      ink(label, 32, 46, 5);
+    }
+    g.restore();
+    g.font = '50px Georgia, serif';
+    ink(suit, 32, 96, 3);
   };
   corner();
   g.save();
@@ -239,18 +275,33 @@ function drawCardFace(card: Card): HTMLCanvasElement {
   g.restore();
 
   if (rank >= 9 && rank <= 11) {
-    // J Q K: a big letter between two small suits
-    g.font = '700 92px Georgia, serif';
-    g.fillText(label, 82, 112);
-    g.font = '30px Georgia, serif';
-    g.fillText(suit, 82, 52);
-    g.fillText(suit, 82, 172);
+    // court card: a framed panel with the letter at both ends and a suit beside each
+    g.fillStyle = red ? '#f8e9e4' : '#ecebe6';
+    roundedRect(g, 66, 58, 124, 242, 8);
+    g.fill();
+    g.lineWidth = 3;
+    g.stroke();
+    g.fillStyle = color;
+    g.save();
+    g.beginPath();
+    g.moveTo(70, 179);
+    g.lineTo(186, 179);
+    g.lineWidth = 1.5;
+    g.stroke();
+    g.restore();
+    glyph(label, 116, 118, '700 76px Georgia, serif', false);
+    glyph(suit, 162, 84, '36px Georgia, serif', false);
+    glyph(label, 140, 240, '700 76px Georgia, serif', true);
+    glyph(suit, 94, 274, '36px Georgia, serif', true);
   } else if (rank === 12) {
-    g.font = '96px Georgia, serif';
-    g.fillText(suit, 82, 114);
+    // ace: one big suit
+    g.font = (suitOf(card) === 0 ? '170px' : '140px') + ' Georgia, serif'; // the ace of spades is the big one
+    ink(suit, W / 2, H / 2 + 6, 4);
   } else {
-    g.font = '36px Georgia, serif';
-    for (const [col, row] of PIPS[rank]) g.fillText(suit, PIP_COLS[col] + 2, 54 + row * 120);
+    for (const [col, row] of PIPS[rank]) {
+      const y = 70 + row * 218;
+      glyph(suit, PIP_COLS[col], y, '54px Georgia, serif', row > 0.55);
+    }
   }
   return canvas;
 }
@@ -542,8 +593,8 @@ export class PokerTableView {
 
   private readonly cardGeo: THREE.PlaneGeometry;
   private readonly backTex: THREE.CanvasTexture;
-  private readonly backMat: THREE.MeshStandardMaterial;
-  private readonly faceMats: Array<THREE.MeshStandardMaterial | undefined> = [];
+  private readonly backMat: THREE.MeshLambertMaterial;
+  private readonly faceMats: Array<THREE.MeshLambertMaterial | undefined> = [];
   private readonly maxAniso: number;
 
   private readonly board: CardSlot[] = [];
@@ -669,7 +720,7 @@ export class PokerTableView {
     this.backTex = this.own(new THREE.CanvasTexture(drawCardBack()));
     this.backTex.colorSpace = THREE.SRGBColorSpace;
     this.backTex.anisotropy = maxAnisotropy;
-    this.backMat = this.own(new THREE.MeshStandardMaterial({ map: this.backTex, roughness: 0.55 }));
+    this.backMat = this.own(new THREE.MeshLambertMaterial({ map: this.backTex, color: 0xdedad0 }));
 
     for (let i = 0; i < 5; i++) {
       const slot = new CardSlot(this.cardGeo, this.backMat);
@@ -1332,13 +1383,15 @@ export class PokerTableView {
     return obj;
   }
 
-  private faceMaterial(card: Card): THREE.MeshStandardMaterial {
+  private faceMaterial(card: Card): THREE.MeshLambertMaterial {
     let m = this.faceMats[card];
     if (!m) {
       const tex = new THREE.CanvasTexture(drawCardFace(card));
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = this.maxAniso;
-      m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
+      // matte card stock: lit like the table but with no glare (at the low angle you see the board at, any shine
+      // washes the ink out), a little below white so the lamp over the middle can't burn the cards out
+      m = new THREE.MeshLambertMaterial({ map: tex, color: 0xdedad0 });
       this.faceMats[card] = m;
     }
     return m;
