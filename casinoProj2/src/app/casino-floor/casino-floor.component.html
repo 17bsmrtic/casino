@@ -141,6 +141,20 @@
             <div class="pcard big" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></div>
           }
         </div>
+        @if (xrayPeek(); as peek) {
+          <div class="xray-peek" role="status" [attr.aria-label]="'X-Ray: ' + peek.name + ' holds ' + peek.cards[0].rank + peek.cards[0].suit + ' and ' + peek.cards[1].rank + peek.cards[1].suit">
+            <span class="xray-who"><img src="assets/items/xray-glasses.svg" alt="" />{{ peek.name }}</span>
+            <span class="xray-cards">
+              @for (c of peek.cards; track $index) {
+                <span class="pcard" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></span>
+              }
+            </span>
+          </div>
+        } @else if (canXray()) {
+          <button type="button" class="xray-btn" (click)="useXray()" title="See one random opponent's cards (once per tournament)">
+            <img src="assets/items/xray-glasses.svg" alt="" /><span><kbd>X</kbd> X-Ray Glasses</span>
+          </button>
+        }
         <dl class="stats">
           <div [class.short]="stackShort()"><dt>Your stack</dt><dd>{{ tableStack() | number }}@if (stackBB(); as bb) { <small>{{ bb }}</small> }</dd></div>
           <div><dt>To call</dt><dd>{{ toCall() | number }}</dd></div>
@@ -202,7 +216,7 @@
   }
 
   @if (inventoryOpen()) {
-    <app-inventory [items]="ownedItems()" [perks]="ownedPerks()" [curses]="noSlots" [broken]="brokenIds()" (close)="closeInventory()" />
+    <app-inventory [items]="ownedItems()" [perks]="ownedPerks()" [curses]="noSlots" [broken]="brokenIds()" [spent]="spentIds()" (close)="closeInventory()" />
   }
 
   <app-tournament-dialogs

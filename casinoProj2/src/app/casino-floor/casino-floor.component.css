@@ -838,3 +838,97 @@ button.btn {
 .pcard.tiny{width:1.5rem;height:2.1rem;border-radius:.22rem;box-shadow:0 1px 3px rgba(0,0,0,.6)}
 .pcard.tiny .rank{top:.1rem;left:.16rem;font-size:.62rem}
 .pcard.tiny .suit{margin-top:.5rem;font-size:.95rem}
+
+/* X-Ray Glasses: the button before the flop, then the secret look at one opponent's cards */
+.xray-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  align-self: center;
+  padding: 0.45rem 0.75rem 0.45rem 0.5rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #d9ffe0;
+  background: linear-gradient(#1d3a24, #12261a);
+  border: 2px solid #4caf50;
+  border-radius: 10px;
+  box-shadow: 0 0 14px #4caf5055;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.xray-btn:hover,
+.xray-btn:focus-visible {
+  background: linear-gradient(#25502f, #173321);
+  outline: none;
+}
+
+.xray-btn img {
+  width: 2rem;
+  height: 2rem;
+}
+
+.xray-btn kbd {
+  font: inherit;
+  font-size: 0.72rem;
+  margin-right: 0.25rem;
+  padding: 0 0.3rem;
+  border: 1px solid #4caf50;
+  border-radius: 4px;
+}
+
+.xray-peek {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  align-self: center;
+  padding: 0.35rem 0.55rem 0.45rem;
+  background: #0b1a10e6;
+  border: 2px solid #4caf50;
+  border-radius: 10px;
+  box-shadow: 0 0 18px #4caf5066;
+  animation: xray-in 0.45s ease-out;
+}
+
+.xray-who {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #a6f0b4;
+  white-space: nowrap;
+}
+
+.xray-who img {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.xray-cards {
+  display: flex;
+  gap: 0.3rem;
+}
+
+/* the cards seen through the glasses: an x-ray green tint */
+.xray-cards .pcard {
+  width: 2.4rem;
+  height: 3.35rem;
+  background: #e4ffe9;
+  box-shadow: 0 0 8px #6cff8a99;
+}
+
+@keyframes xray-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+    filter: brightness(2.2) hue-rotate(40deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}

@@ -435,14 +435,14 @@ export class CasinoFloorScene {
    * the chair and the game is 'away' (first time, after quitting) or 'finished' (play again): everything on the table (characters,
    * chairs, chips, cards, clock) is restored first. Returns false, and the caller must refund, when the game refused.
    */
-  pokerSitDown(armor = false, avoidance = false): boolean {
+  pokerSitDown(armor = false, avoidance = false, xray = false): boolean {
     const game = this.game;
     if (!game || !this.seated || this.humanDying) return false;
     const phase = game.getSnapshot().phase;
     if (phase !== 'away' && phase !== 'finished') return false;
     this.resetTable();
     try {
-      game.sitDown({ armor, avoidance });
+      game.sitDown({ armor, avoidance, xray });
     } catch (error) {
       console.error('The poker game refused to start the tournament', error);
       return false;
@@ -454,6 +454,11 @@ export class CasinoFloorScene {
   /** The player's decision. Only meaningful while the HUD says it is their turn. */
   pokerAct(action: PlayerAction): void {
     if (this.game && this.satDown) this.game.playerAct(action);
+  }
+
+  /** Puts the X-Ray Glasses on: whose cards the player now sees, or null when they can't be used right now. */
+  pokerUseXray(): SeatId | null {
+    return this.game && this.satDown ? this.game.useXray() : null;
   }
 
   /** Leaves the chair (and the tournament: quitting forfeits everything): the camera walks back behind it. Always returns 0. */

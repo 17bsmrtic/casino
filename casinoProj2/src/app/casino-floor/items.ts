@@ -41,3 +41,14 @@ export const AVOIDANCE: ItemDef = {
     'One random player at the tournament table avoids every hand you are in: they only check or fold while you are still in the hand. You are not told who it is, and a new player is picked each time you sit down for a tournament. Bosses like the Tilt Monster are immune.',
   image: 'assets/items/avoidance.png',
 };
+
+/** Uncommon item: once per tournament, a secret look at one opponent's cards before the flop. */
+export const XRAY_GLASSES: ItemDef = {
+  id: 'xray-glasses',
+  name: 'X-Ray Glasses',
+  tier: 'uncommon',
+  kind: 'item',
+  description:
+    "Once per tournament, put them on before the flop (button or X key) to see one random opponent's hole cards for that hand. Only you see them. They recharge when you start the next tournament.",
+  image: 'assets/items/xray-glasses.svg',
+};

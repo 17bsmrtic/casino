@@ -40,7 +40,7 @@ import {
 import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tournament-dialogs.component';
 import { LoadingService } from '../shared/loading.service';
 import { InventoryComponent } from './inventory.component';
-import { AVOIDANCE, BODY_ARMOR, ItemDef } from './items';
+import { AVOIDANCE, BODY_ARMOR, ItemDef, XRAY_GLASSES } from './items';
 import { TournamentHudComponent } from './poker/tournament-hud.component';
 import { ordinal } from './poker/tournament-util';
 
@@ -105,12 +105,24 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   /** The game open on top of the floor (blackjack / fruit wheel), or null. */
   protected readonly inventoryOpen = signal(false);
   /** What the player owns. For now everybody starts with a Body Armor. */
-  protected readonly ownedItems = signal<readonly (ItemDef | null)[]>([BODY_ARMOR]);
+  protected readonly ownedItems = signal<readonly (ItemDef | null)[]>([BODY_ARMOR, XRAY_GLASSES]);
   /** Perks in the Perks column are equipped: they work at every tournament you sit down at. */
   protected readonly ownedPerks = signal<readonly (ItemDef | null)[]>([AVOIDANCE]);
   protected readonly noSlots: readonly (ItemDef | null)[] = [];
   /** Ids of owned items that are broken right now (the armor after it stopped a bullet, until the next tournament). */
   protected readonly brokenIds = computed(() => (this.snap()?.armor === 'broken' ? [BODY_ARMOR.id] : []));
+  /** Ids of owned items used up for this tournament (the X-Ray Glasses after their one look). */
+  protected readonly spentIds = computed(() => {
+    const x = this.snap()?.xray;
+    return x && x.owned && x.left === 0 ? [XRAY_GLASSES.id] : [];
+  });
+  /** The X-Ray Glasses can be put on now (before the flop, in the hand, not used yet this tournament). */
+  protected readonly canXray = computed(() => this.pokerStage() === 'play' && this.snap()?.xray.canUse === true && !this.dialogOpen());
+  /** The secret look: whose cards and the cards, for this hand only. */
+  protected readonly xrayPeek = computed(() => {
+    const x = this.snap()?.xray;
+    return x && x.seat && x.hole ? { name: SEAT_NAME[x.seat], cards: [faceOf(x.hole[0]), faceOf(x.hole[1])] } : null;
+  });
   /** The screen flash when the armor takes a bullet. */
   protected readonly armorFlash = signal(false);
   protected readonly activeGame = signal<'blackjack' | 'fruit' | null>(null);
@@ -397,6 +409,8 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       this.checkCall();
     } else if (this.myTurn() && event.code === 'KeyR') {
       this.raise();
+    } else if (event.code === 'KeyX' && this.canXray()) {
+      this.useXray();
     } else if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown'].includes(event.code)) {
       this.showHelp.set(false);
     }
@@ -450,7 +464,8 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     try {
       const armor = this.ownedItems().some((i) => i?.id === BODY_ARMOR.id);
       const avoidance = this.ownedPerks().some((i) => i?.id === AVOIDANCE.id);
-      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance));
+      const xray = this.ownedItems().some((i) => i?.id === XRAY_GLASSES.id);
+      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray));
     } catch (error) {
       console.error('The tournament could not start', error);
     }
@@ -521,6 +536,16 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
 
   protected onRaiseChange(event: Event): void {
     this.setRaise((event.target as HTMLInputElement).valueAsNumber);
+  }
+
+  /** Puts the X-Ray Glasses on: the HUD shows the peeked cards (from the snapshot); the log notes it, privately. */
+  protected useXray(): void {
+    const scene = this.scene;
+    if (!scene || !this.canXray()) return;
+    const seat = this.zone.runOutsideAngular(() => scene.pokerUseXray());
+    if (!seat) return;
+    const hole = this.snap()?.xray.hole;
+    this.pushLog('result', 'You', `peek at ${SEAT_NAME[seat]}'s cards with your X-Ray Glasses`, hole ? [faceOf(hole[0]), faceOf(hole[1])] : undefined);
   }
 
   private act(action: PlayerAction): void {

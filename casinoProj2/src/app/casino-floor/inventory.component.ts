@@ -38,9 +38,9 @@ const COLUMNS: readonly Column[] = [
                     <li
                       class="slot full"
                       tabindex="0"
-                      [class.broken]="isBroken(it)"
+                      [class.broken]="isBroken(it) || isSpent(it)"
                       [style.border-color]="tierColor(it)"
-                      [attr.aria-label]="it.name + ', ' + tierLabel(it) + (isBroken(it) ? ', broken' : '')"
+                      [attr.aria-label]="it.name + ', ' + tierLabel(it) + (isBroken(it) ? ', broken' : isSpent(it) ? ', used' : '')"
                       (mouseenter)="hover.set(it)"
                       (focus)="hover.set(it)"
                       (mouseleave)="hover.set(null)"
@@ -48,7 +48,7 @@ const COLUMNS: readonly Column[] = [
                     >
                       <img [src]="it.image" [alt]="it.name" draggable="false" />
                       <span class="name">{{ it.name }}</span>
-                      <span class="tier" [style.color]="tierColor(it)">{{ isBroken(it) ? 'Broken' : tierLabel(it) }}</span>
+                      <span class="tier" [style.color]="tierColor(it)">{{ isBroken(it) ? 'Broken' : isSpent(it) ? 'Used' : tierLabel(it) }}</span>
                     </li>
                   } @else {
                     <li class="slot" [attr.aria-label]="col.title + ' slot ' + (n + 1) + ': empty'"><span class="num">{{ n + 1 }}</span></li>
@@ -63,6 +63,7 @@ const COLUMNS: readonly Column[] = [
           @if (hover(); as it) {
             <b [style.color]="tierColor(it)">{{ it.name }}</b> <span class="kind">{{ tierLabel(it) }} {{ it.kind }}</span><br />{{ it.description }}
             @if (isBroken(it)) { <br /><em>Broken: it is repaired when you start the next tournament.</em> }
+            @if (isSpent(it)) { <br /><em>Used: it recharges when you start the next tournament.</em> }
           } @else {
             {{ total() === 0 ? 'Nothing here yet.' : 'Point at an item to read what it does.' }}
           }
@@ -111,6 +112,8 @@ export class InventoryComponent {
   readonly curses = input<readonly (ItemDef | null)[]>([]);
   /** Ids of items that are broken right now. */
   readonly broken = input<readonly string[]>([]);
+  /** Ids of items used up for this tournament (they recharge for the next one). */
+  readonly spent = input<readonly string[]>([]);
   readonly close = output<void>();
 
   protected readonly hover = signal<ItemDef | null>(null);
@@ -137,4 +140,8 @@ export class InventoryComponent {
   protected isBroken(it: ItemDef): boolean {
     return this.broken().includes(it.id);
   }
+  protected isSpent(it: ItemDef): boolean {
+    return this.spent().includes(it.id);
+  }
+
 }

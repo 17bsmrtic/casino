@@ -289,7 +289,22 @@ export interface PokerSnapshot {
   tiltBerserk: boolean;
   /** The human's body armor (item): 'none' = not worn this tournament, 'ready' = it will stop the next shot, 'broken' = it already stopped one. */
   armor: 'none' | 'ready' | 'broken';
+  /** The human's X-Ray Glasses (item). */
+  xray: XRayState;
   tournament: TournamentState;
+}
+
+/** X-Ray Glasses: once per tournament, before the flop, the human secretly sees one random opponent's hole cards. */
+export interface XRayState {
+  /** Worn this tournament. */
+  owned: boolean;
+  /** Uses left this tournament (0 or 1). */
+  left: number;
+  /** They can be used right now (the human is in a hand, before the flop, and somebody is in it with him). */
+  canUse: boolean;
+  /** Whose cards he saw this hand, and the cards (only the human's HUD shows them; null outside that hand). */
+  seat: SeatId | null;
+  hole: [Card, Card] | null;
 }
 
 export interface ShowdownResult {
@@ -370,7 +385,9 @@ export interface IPokerGame {
    * Starts a new tournament: the human takes the chair, all five start with STARTING_STACK, level 1 begins, the first hand is dealt.
    * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
-  sitDown(options?: { armor?: boolean; avoidance?: boolean }): void;
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean }): void;
+  /** Puts the X-Ray Glasses on (see XRayState): returns whose cards the human now sees, or null when they can't be used now. */
+  useXray(): SeatId | null;
   /** Only valid while snapshot.toAct === 'player'. Illegal actions are repaired (e.g. a short raise becomes a call). */
   playerAct(action: PlayerAction): void;
   /**

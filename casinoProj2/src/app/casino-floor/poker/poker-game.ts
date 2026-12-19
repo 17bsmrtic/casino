@@ -8,7 +8,7 @@
  */
 import {
   ActionRecord, BLIND_LEVELS, BLIND_LEVEL_MS, BlindLevel, Card, EliminationKind, IPokerGame, KILL_MS, KILL_TIMELINE, PRIZES, PRIZE_POOL, Phase,
-  PlayerAction, PokerAI, PokerEvents, PokerSnapshot, ENTRANTS, ENTRY_FEE, SEAT_NAME, SEAT_ORDER, STARTING_STACK, SeatId, SeatState,
+  PlayerAction, PokerAI, PokerEvents, PokerSnapshot, ENTRANTS, ENTRY_FEE, SEAT_NAME, SEAT_ORDER, STARTING_STACK, SeatId, SeatState, XRayState,
   ShowdownResult, StandingRow, TILT_SEAT, TournamentContext, TournamentResult, TournamentState, blindLevelOf, cardName, prizeFor, rankOf,
 } from './poker-types';
 import { HandEngine, HandResults } from './poker-engine';
@@ -179,6 +179,10 @@ export class PokerGame implements IPokerGame {
    * it is free, otherwise folds). Secret: it is not in the snapshot.
    */
   private avoider: AISeatId | null = null;
+  /** X-Ray Glasses (item): worn this tournament, uses left, and whose cards were seen in which hand. */
+  private xrayOwned = false;
+  private xrayLeft = 0;
+  private xrayPeek: { seat: SeatId; hand: number } | null = null;
   /** Bosses are immune to the player's perks: Avoidance never picks them. */
   static readonly BOSSES: readonly AISeatId[] = ['tilt'];
   /** The shot that the armor stopped (the game is frozen for KILL_MS like for a real shot). */
@@ -204,7 +208,33 @@ export class PokerGame implements IPokerGame {
 
   getSnapshot(): PokerSnapshot { return this.buildSnapshot(); }
 
-  sitDown(options?: { armor?: boolean; avoidance?: boolean }): void {
+  useXray(): SeatId | null {
+    const eng = this.engine;
+    if (!this.canUseXray() || !eng) return null;
+    const seen = this.xrayTargets();
+    const seat = seen[Math.min(seen.length - 1, Math.floor(this.o.rng() * seen.length))];
+    this.xrayLeft--;
+    this.xrayPeek = { seat, hand: this.handNumber };
+    this.emitSnapshot();
+    return seat;
+  }
+
+  /** Opponents still in the hand (not folded) whose cards the glasses could show. */
+  private xrayTargets(): SeatId[] {
+    const eng = this.engine;
+    if (!eng) return [];
+    return eng.seats.filter(s => s !== 'player' && !eng.seatView(s).folded);
+  }
+
+  private canUseXray(): boolean {
+    const eng = this.engine;
+    return (
+      this.xrayLeft > 0 && this.handLive && eng !== null && !eng.isOver && this.phase === 'betting' && eng.street === 'preflop' &&
+      eng.has('player') && !eng.seatView('player').folded && this.xrayTargets().length > 0
+    );
+  }
+
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean }): void {
     if (this.disposed) throw new Error('game disposed');
     if (this.phase !== 'away' && this.phase !== 'finished') throw new Error('already seated');
     // a completely fresh tournament
@@ -219,6 +249,9 @@ export class PokerGame implements IPokerGame {
     this.blockedPlan = null;
     this.armor = options?.armor ? 'ready' : 'none'; // a new tournament repairs the armor
     this.avoider = null; // drawn below, once we know who is in this tournament
+    this.xrayOwned = options?.xray === true; // the glasses recharge for every tournament
+    this.xrayLeft = this.xrayOwned ? 1 : 0;
+    this.xrayPeek = null;
     this.foxSwaps = 0;
     this.desperationVictim = null;
     this.stacks = this.freshStacks();
@@ -972,7 +1005,21 @@ export class PokerGame implements IPokerGame {
       tiltTarget: this.meter.target && !this.out.has(this.meter.target) ? this.meter.target : null,
       tiltBerserk: this.isBerserk(),
       armor: this.armor,
+      xray: this.xrayState(),
       tournament: tstate,
+    };
+  }
+
+  private xrayState(): XRayState {
+    const eng = this.engine;
+    const p = this.xrayPeek;
+    const live = p !== null && p.hand === this.handNumber && eng !== null && this.handLive && eng.has(p.seat);
+    return {
+      owned: this.xrayOwned,
+      left: this.xrayLeft,
+      canUse: this.canUseXray(),
+      seat: live ? p!.seat : null,
+      hole: live ? eng!.holeOf(p!.seat) : null,
     };
   }
 
