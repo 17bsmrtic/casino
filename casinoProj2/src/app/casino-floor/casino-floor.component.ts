@@ -40,7 +40,7 @@ import {
 import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tournament-dialogs.component';
 import { LoadingService } from '../shared/loading.service';
 import { InventoryComponent } from './inventory.component';
-import { BODY_ARMOR, ItemDef } from './items';
+import { AVOIDANCE, BODY_ARMOR, ItemDef } from './items';
 import { TournamentHudComponent } from './poker/tournament-hud.component';
 import { ordinal } from './poker/tournament-util';
 
@@ -106,6 +106,8 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly inventoryOpen = signal(false);
   /** What the player owns. For now everybody starts with a Body Armor. */
   protected readonly ownedItems = signal<readonly (ItemDef | null)[]>([BODY_ARMOR]);
+  /** Perks in the Perks column are equipped: they work at every tournament you sit down at. */
+  protected readonly ownedPerks = signal<readonly (ItemDef | null)[]>([AVOIDANCE]);
   protected readonly noSlots: readonly (ItemDef | null)[] = [];
   /** Ids of owned items that are broken right now (the armor after it stopped a bullet, until the next tournament). */
   protected readonly brokenIds = computed(() => (this.snap()?.armor === 'broken' ? [BODY_ARMOR.id] : []));
@@ -446,7 +448,9 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.leaveConfirm.set(false);
     let ok = false;
     try {
-      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(this.ownedItems().some((i) => i?.id === BODY_ARMOR.id)));
+      const armor = this.ownedItems().some((i) => i?.id === BODY_ARMOR.id);
+      const avoidance = this.ownedPerks().some((i) => i?.id === AVOIDANCE.id);
+      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance));
     } catch (error) {
       console.error('The tournament could not start', error);
     }

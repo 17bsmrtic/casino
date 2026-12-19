@@ -202,7 +202,7 @@
   }
 
   @if (inventoryOpen()) {
-    <app-inventory [items]="ownedItems()" [perks]="noSlots" [curses]="noSlots" [broken]="brokenIds()" (close)="closeInventory()" />
+    <app-inventory [items]="ownedItems()" [perks]="ownedPerks()" [curses]="noSlots" [broken]="brokenIds()" (close)="closeInventory()" />
   }
 
   <app-tournament-dialogs

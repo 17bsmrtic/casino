@@ -30,3 +30,14 @@ export const BODY_ARMOR: ItemDef = {
   description: 'Blocks one shot from the Tilt Monster, then breaks. It is repaired when you start the next tournament, but only stops one shot per tournament.',
   image: 'assets/items/body-armor.svg',
 };
+
+/** Common perk: one random opponent at each tournament wants nothing to do with you. */
+export const AVOIDANCE: ItemDef = {
+  id: 'avoidance',
+  name: 'Avoidance',
+  tier: 'common',
+  kind: 'perk',
+  description:
+    'One random player at the tournament table avoids every hand you are in: they only check or fold while you are still in the hand. You are not told who it is, and a new player is picked each time you sit down for a tournament. Bosses like the Tilt Monster are immune.',
+  image: 'assets/items/avoidance.png',
+};

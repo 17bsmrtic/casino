@@ -370,7 +370,7 @@ export interface IPokerGame {
    * Starts a new tournament: the human takes the chair, all five start with STARTING_STACK, level 1 begins, the first hand is dealt.
    * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
-  sitDown(options?: { armor?: boolean }): void;
+  sitDown(options?: { armor?: boolean; avoidance?: boolean }): void;
   /** Only valid while snapshot.toAct === 'player'. Illegal actions are repaired (e.g. a short raise becomes a call). */
   playerAct(action: PlayerAction): void;
   /**

@@ -435,14 +435,14 @@ export class CasinoFloorScene {
    * the chair and the game is 'away' (first time, after quitting) or 'finished' (play again): everything on the table (characters,
    * chairs, chips, cards, clock) is restored first. Returns false, and the caller must refund, when the game refused.
    */
-  pokerSitDown(armor = false): boolean {
+  pokerSitDown(armor = false, avoidance = false): boolean {
     const game = this.game;
     if (!game || !this.seated || this.humanDying) return false;
     const phase = game.getSnapshot().phase;
     if (phase !== 'away' && phase !== 'finished') return false;
     this.resetTable();
     try {
-      game.sitDown({ armor });
+      game.sitDown({ armor, avoidance });
     } catch (error) {
       console.error('The poker game refused to start the tournament', error);
       return false;

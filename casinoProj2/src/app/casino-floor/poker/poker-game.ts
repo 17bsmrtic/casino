@@ -174,6 +174,13 @@ export class PokerGame implements IPokerGame {
   private killVictim: SeatId | null = null;
   /** The human's body armor: stops one shot per tournament, repaired by the next sitDown(). */
   private armor: ArmorState = 'none';
+  /**
+   * The Avoidance perk: one AI, drawn at random for each tournament, stays out of every hand the human is in (checks when
+   * it is free, otherwise folds). Secret: it is not in the snapshot.
+   */
+  private avoider: AISeatId | null = null;
+  /** Bosses are immune to the player's perks: Avoidance never picks them. */
+  static readonly BOSSES: readonly AISeatId[] = ['tilt'];
   /** The shot that the armor stopped (the game is frozen for KILL_MS like for a real shot). */
   private blockedPlan: KillPlan | null = null;
   /** How many times the Fox has stolen a card in this tournament. */
@@ -197,7 +204,7 @@ export class PokerGame implements IPokerGame {
 
   getSnapshot(): PokerSnapshot { return this.buildSnapshot(); }
 
-  sitDown(options?: { armor?: boolean }): void {
+  sitDown(options?: { armor?: boolean; avoidance?: boolean }): void {
     if (this.disposed) throw new Error('game disposed');
     if (this.phase !== 'away' && this.phase !== 'finished') throw new Error('already seated');
     // a completely fresh tournament
@@ -211,12 +218,17 @@ export class PokerGame implements IPokerGame {
     this.killVictim = null;
     this.blockedPlan = null;
     this.armor = options?.armor ? 'ready' : 'none'; // a new tournament repairs the armor
+    this.avoider = null; // drawn below, once we know who is in this tournament
     this.foxSwaps = 0;
     this.desperationVictim = null;
     this.stacks = this.freshStacks();
     // test hook: seats that start with no chips are not in the tournament (they take the worst places)
     let seed = ENTRANTS;
     for (const s of SEAT_ORDER) if (this.stacks[s] <= 0 && s !== 'player') { this.out.add(s); this.placeOf[s] = seed--; }
+    if (options?.avoidance) {
+      const ais = SEAT_ORDER.filter((s): s is AISeatId => s !== 'player' && !this.out.has(s) && !PokerGame.BOSSES.includes(s));
+      this.avoider = ais.length > 0 ? ais[Math.min(ais.length - 1, Math.floor(this.o.rng() * ais.length))] : null;
+    }
     this.level = 1;
     this.clockStarted = false;
     this.clockRunning = false;
@@ -506,6 +518,11 @@ export class PokerGame implements IPokerGame {
       }
       action = this.ais[seat as AISeatId].decide(ctx);
     } catch { action = { kind: ctx.legal.canCheck ? 'check' : 'fold' }; }
+    // Avoidance perk: the chosen AI wants nothing to do with the human. While he is still in the hand it never puts
+    // a chip in: it checks when that is free and folds to any bet.
+    if (seat === this.avoider && eng.has('player') && !eng.seatView('player').folded) {
+      action = { kind: ctx.legal.canCheck ? 'check' : 'fold' };
+    }
     this.act(seat, action, ctx.legal.isOpeningBet);
     this.proceed();
   }
