@@ -116,9 +116,9 @@ const ordinal = (n: number): string => {
 type ArmorState = 'none' | 'ready' | 'broken';
 
 /** The Fox's trick: with a bad starting hand he sometimes steals one of the human's hole cards (at most twice per tournament). */
-export const FOX_SWAP_CHANCE = 0.1;
+export const FOX_SWAP_CHANCE = 0.4;
 // export const FOX_SWAP_CHANCE = 0.5;
-export const FOX_SWAP_MAX = 2;
+export const FOX_SWAP_MAX = 3;
 /** Preflop percentile (0 = best hand, 1 = worst): hands worse than this count as bad. */
 export const FOX_BAD_HAND = 0.62;
 /** The game waits this long after the swap so the player can see the new card before the betting starts. */
