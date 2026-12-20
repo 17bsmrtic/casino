@@ -5,9 +5,11 @@ import { createFruitStation, FruitStation } from '../fruit-wheel/fruit-station';
 import { PokerTableView } from './poker-table-view';
 import { DeathSystem } from './poker/poker-death';
 import { TiltCharacter } from './poker/tilt-character';
+import { ALLAN_SEAT_Y, AllanCharacter } from './poker/allan-character';
 import { TourneyClock } from './poker/tourney-clock';
 import { VipLounge } from './vip-lounge/vip-lounge';
 import { createArmRig } from './poker/poker-arms';
+import type { ArmRig } from './poker/poker-arms';
 import { createPokerGame } from './poker/poker-factory';
 import {
   ENTRY_FEE,
@@ -83,7 +85,7 @@ const POKER_STAND_BACK = 1.3;
 const PK_A = 1.9;
 const PK_B = 1.0;
 /** Height of the chest the pistol aims at, seated, per character (table-local y). */
-const CHEST_Y: Readonly<Record<SeatId, number>> = { pug: 1.0, tilt: 1.15, player: 1.15, fox: 1.12, fish: 1.0 };
+const CHEST_Y: Readonly<Record<SeatId, number>> = { pug: 1.0, tilt: 1.15, player: 1.15, fox: 1.12, allan: 1.02, fish: 1.0 };
 
 const UPPER_ARM = 0.34;
 const FORE_ARM = 0.36;
@@ -209,7 +211,7 @@ export class CasinoFloorScene {
   /** The tournament clock on the poker room's back wall. */
   private pokerClock?: TourneyClock;
   /** Busted AIs whose exit (DeathSystem.bust) has been started in this tournament. */
-  private readonly bustStarted: Record<SeatId, boolean> = { pug: false, tilt: false, player: false, fox: false, fish: false };
+  private readonly bustStarted: Record<SeatId, boolean> = { pug: false, tilt: false, player: false, fox: false, allan: false, fish: false };
   /** The Tilt Monster has busted (heads-up): his rage and bar are over until the next tournament. */
   private tiltOut = false;
   /** ... and has left the table: his rage / steam were switched off (once). */
@@ -228,6 +230,8 @@ export class CasinoFloorScene {
   private readonly pokerChairs: THREE.Group[] = [];
   private readonly deaths = new DeathSystem();
   private tilt?: TiltCharacter;
+  /** All-In Allan in chair 7 (his rig, idle life and the ALL-IN show); undefined until built. */
+  private allan?: AllanCharacter;
   /** The kill sequence that is playing (scene clock, ms since the `shot` event). */
   private kill: { shooter: SeatId; victim: SeatId; t: number; reacted: boolean; fired: boolean; blocked: boolean } | null = null;
   /** The human is the victim: the camera falls, look input is off until respawnPlayer(). */
@@ -956,6 +960,7 @@ export class CasinoFloorScene {
     this.pokerView?.dispose();
     this.pokerClock?.dispose();
     this.tilt?.dispose();
+    this.allan?.dispose();
     this.vipLounge?.dispose();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) obj.geometry.dispose();
@@ -1063,6 +1068,8 @@ export class CasinoFloorScene {
     if (this.paused) return;
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.time += dt;
+    // before the deaths: when Allan's death / exit starts this frame, its pose wins
+    this.allan?.update(dt, this.deaths.busy('allan'));
     this.stepKill(dt);
     this.stepPlayer(dt);
     this.deaths.applyCamera(this.camera);
@@ -2551,7 +2558,8 @@ export class CasinoFloorScene {
       this.add(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8), darkMetal, chair).position.y = 0.26;
       this.add(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 16), darkMetal, chair).position.y = 0.015;
       const back = this.add(new THREE.BoxGeometry(0.4, 0.34, 0.06), leather, chair);
-      back.position.set(0, 0.82, -0.2);
+      // All-In Allan is a broad old man: his chair's back stands a little further back so his back does not go through it
+      back.position.set(0, 0.82, i === SEAT_CHAIR.allan ? -0.29 : -0.2);
       back.rotation.x = -0.08;
     }
 
@@ -2576,6 +2584,7 @@ export class CasinoFloorScene {
     this.buildPug(table, TOP, A, B);
     this.buildFox(table);
     this.buildFish(table);
+    this.buildAllan(table);
 
     // the live game: cards, chips, button, glow and speech bubbles (idle decoration until the player sits down)
     this.pokerView = new PokerTableView(table, { A, B, TOP }, this.renderer.capabilities.getMaxAnisotropy());
@@ -2621,7 +2630,7 @@ export class CasinoFloorScene {
         if (part) part.position.y += 0.035;
       }
     }
-    let rig = null;
+    let rig: ArmRig | null = null;
     try {
       table.updateWorldMatrix(true, true);
       rig = createArmRig(seat, model, table);
@@ -2661,6 +2670,49 @@ export class CasinoFloorScene {
       .catch(() => {
         /* no tilt model = no tilt seat visuals; the game still works */
       });
+  }
+
+  /**
+   * All-In Allan, the old degenerate gambler in chair 7, right next to the fish (Blender model public/assets/allan.glb: static parts,
+   * see AllanCharacter). His working arm is driven by an ArmRig of his own (ordinary bets), his all-in / fold / check are shows of
+   * his own (SeatShow) that the table view times its chips and cards to. No model = an empty chair; the game works without him.
+   */
+  private buildAllan(table: THREE.Group): void {
+    const th = -Math.PI / 2 + ((SEAT_CHAIR.allan + 1) * Math.PI * 2) / 10;
+    const sx = Math.cos(th);
+    const sz = Math.sin(th);
+    const allan = new AllanCharacter(
+      new THREE.Vector3(sx * (PK_A + 0.62) + sx * 0.05, ALLAN_SEAT_Y, sz * (PK_B + 0.55) + sz * 0.05),
+      Math.atan2(-sx, -sz),
+      table,
+    );
+    this.allan = allan;
+    table.add(allan.group);
+    this.deaths.register('allan', allan.group, this.pokerChairs[SEAT_CHAIR.allan]);
+    new GLTFLoader().load(
+      'assets/allan.glb',
+      (gltf) => {
+        if (this.disposed) return;
+        gltf.scene.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+        });
+        this.deaths.setHead('allan', gltf.scene.getObjectByName('A_Head') ?? null);
+        allan.group.add(gltf.scene);
+        // rest pose first (arms on the rail), then the death system sees the model
+        const rigged = allan.attach(gltf.scene);
+        this.deaths.setModel('allan', gltf.scene);
+        // his arms are rigid parts, not an IK chain: the death system animates them itself (from the model), so it gets no rig
+        this.deaths.setRig('allan', null);
+        if (rigged) {
+          this.pokerView?.attachArm('allan', allan.rig);
+          this.pokerView?.attachShow('allan', allan);
+        }
+      },
+      undefined,
+      () => {
+        /* no Allan if the model can't be loaded: an empty chair, the game goes on */
+      },
+    );
   }
 
   /** The small, terrified fish, shaking at the table. */

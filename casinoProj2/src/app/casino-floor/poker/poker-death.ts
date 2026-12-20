@@ -5,7 +5,7 @@ import type { ArmRig } from './poker-arms';
 /**
  * Death animations of the poker table.
  *
- * Every character that can be shot (Old Pug, Fox, Little Fish, and the human whose eyes are the camera) has a data
+ * Every character that can be shot (Old Pug, Fox, Little Fish, All-In Allan, and the human whose eyes are the camera) has a data
  * driven "rigid body" animation: a clip of keyframes (time in seconds, an easing per segment: gravity = accelerate,
  * rebound = decelerate, impact = fast out) over a handful of channels that move/rotate the whole character group
  * (the glb model and its arm rig are children, so everything follows), tip the chair over, turn/scale the head, and
@@ -23,9 +23,13 @@ import type { ArmRig } from './poker-arms';
  * bounding box of the model, so the body lies ON the carpet whatever its exact size).
  * Orientation = Ry(yaw - side*ry) * Rz(-side*rz) * Rx(rx - th)   (rx > 0 leans forward; rz > 0 rolls towards `side`).
  *
+ * All-In Allan is a glTF of separately pivoted rigid nodes (A_Body / A_Head / A_ArmR / A_ArmL): setModel() finds them (RigidSpec)
+ * and the clips drive his arms about their shoulders (channels np/ns/fp/fs), his belly (bj) and, as for everybody, his head and
+ * the whole group; his floor lift is measured on the real vertices (lowestY), so he lies exactly on the carpet.
+ *
  * Tournament addition: BUST-OUT exits. When an AI loses its last chips (event `eliminated(..., 'bust')`) the scene calls
  * DeathSystem.bust(seat): a short dejected reaction (pug: sighs and holds his face in his paw, shakes his head; fox: shrugs
- * twice; fish: bulges his eyes and falls apart sobbing; the Tilt Monster: slams the table twice in a rage), then the
+ * twice; fish: bulges his eyes and falls apart sobbing; Allan: "WHY?!" to the heavens, slumps, "I'm OUT!"; the Tilt Monster: slams the table twice in a rage), then the
  * character swivels away on his chair and shrinks to nothing on the seat (nothing can clip: it only gets smaller). The chair
  * stays. reviveAll() brings everybody back for the next tournament.
  *
@@ -72,6 +76,14 @@ const CHANNELS = [
   'rb', // the free arm swings out sideways (rad)
   'la', // the IK arm goes limp: 0..1 weight of a target beside the hip on the carpet
   'tl', // the tail twists about its own length (rad) so its curl lies flat on the carpet instead of sticking up
+  // rigid arm nodes (only characters with a RigidSpec, see SeatDeath.setModel; All-In Allan). "Near" = the arm on the side he
+  // falls to (`side`), "far" = the other one, so the clip mirrors with `side` like the lateral body channels. Arm orientation =
+  // rest * Rz(out * s) * Rx(p) about the shoulder pivot, out = +1 for the arm on the model's +x side, -1 for the -x one:
+  // p < 0 raises the arm (about -1.95 = straight up), p > 0 lowers it; with the arm straight up, s < 0 swings it outwards
+  // through the shoulder's side plane (-pi/2 = straight out sideways, about -2.6 = hanging down beside the belly).
+  'np', 'ns', // near arm: pitch, swing
+  'fp', 'fs', // far arm: pitch, swing
+  'bj', // belly jiggle: the body node bulges forward / sideways (+) or flattens (-) for a moment (scale z: 1 + bj, x: 1 + 0.4 bj)
 ] as const;
 type Ch = (typeof CHANNELS)[number];
 const NCH = CHANNELS.length;
@@ -280,6 +292,75 @@ function fishClips(): { react: Clip; fall: Clip } {
   return { react, fall };
 }
 
+/** Allan's arms: straight up in a V (surrender), and the lying pose values; see the channel notes (np/ns, fp/fs). */
+const AL_UP = -1.95;
+const AL_V = -0.92; // wide enough that the puffy sleeves clear his (big) head
+
+/**
+ * All-In Allan: throws his hands up ("whoa, whoa, let's talk about this"), leans in to bargain, waves his hands. The bullet
+ * hits him in the belly: he jolts back, his arms are flung up and back, his head snaps back; the heavy body rocks forward
+ * once (the belly leads, the chair thumps back down), then his weight rolls him backwards and sideways off the seat while the
+ * swivel chair skids and spins out from under him. He lands flat on his round back with his bent legs in the air, the belly
+ * wobbles, he rocks on it like an upturned turtle a few times weaker and weaker, the arms flop out on the carpet (one out to
+ * the side, one above his head) and the head lolls over.
+ */
+function allanClips(): { react: Clip; fall: Clip } {
+  const react = buildClip(
+    [
+      // startle: the hands jump off the rail, he sits up
+      { t: 0.22, e: E_IMP, np: -0.9, ns: -0.65, fp: -0.9, fs: -0.65, rx: -0.07, by: 0.012, look: 0.6, hx: -0.08, trem: 0.25 },
+      // hands up, palms out
+      { t: 0.6, e: E_DEC, np: AL_UP, ns: AL_V, fp: AL_UP, fs: AL_V, rx: -0.1, by: 0.018, look: 1, hx: -0.05, trem: 0.35 },
+      // leans in to make a deal, the hands wave "easy, easy"
+      { t: 1.05, e: E_IO, rx: 0.07, hx: 0.12, by: 0.006, ns: AL_V - 0.2, fs: AL_V + 0.08, trem: 0.3 },
+      { t: 1.35, e: E_IO, ns: AL_V + 0.08, fs: AL_V - 0.2 },
+      { t: 1.65, e: E_IO, ns: AL_V - 0.2, fs: AL_V + 0.08, hz: 0.08 },
+      { t: 1.9, e: E_IO, ns: AL_V + 0.05, fs: AL_V - 0.08, hz: -0.04, rx: 0.02 },
+      // it is not working: he shrinks back, shaking
+      { t: REACT_S, e: E_IO, rx: -0.09, hx: -0.04, hz: 0, by: 0.012, ns: AL_V, fs: AL_V, trem: 0.7 },
+    ],
+    defaults(),
+  );
+  // the lying pose (channels the bounces return to); the arm / head values put them down on the carpet (checked on allan.glb)
+  const RX = -1.45; // on his back, the upper body a little propped up on the round back (the bent legs stay in the air)
+  const RZ = 0.36; // rolled a little towards `side`
+  const BY = -0.3; // the floor `lift` (measured) corrects the rest
+  const NP = -1.8; // near arm: flung out sideways on the carpet, a little towards his feet
+  const NS = -1.8;
+  const FP = -2.7; // far arm: flopped over his head
+  const FS = -0.75;
+  const HX = -0.17; // the back of the head on the carpet, chin up
+  const HY = 0.72; // lolled over to the side
+  const fall = buildClip(
+    [
+      // the hit: the belly takes it, the torso jolts back, the head snaps back, the arms are flung up and back
+      { t: 0.06, e: E_IMP, rx: -0.36, hx: -0.85, by: 0.026, bz: -0.04, trem: 0, look: 0.5, bj: -0.07, th: 0.04, np: -2.35, ns: -0.95, fp: -2.3, fs: -0.9, hz: 0 },
+      { t: 0.32, e: E_DEC, rx: -0.3, hx: -0.6, by: 0.012, th: 0.12, cdz: -0.015, look: 0.1, bj: 0.05, np: -2.5, ns: -1.15, fp: -2.45, fs: -1.05 },
+      // the heavy belly swings him forward again, the chair thumps back onto its foot, the head drops onto the chest
+      { t: 0.62, e: E_IO, rx: 0.1, hx: 0.55, by: 0, bz: 0, th: 0, bj: -0.03, look: 0, np: -2.1, ns: -1.35, fp: -2.05, fs: -1.3, hy: 0.1 },
+      { t: 0.72, e: E_DEC, rx: 0.06, bj: 0.02, hx: 0.6 },
+      // the weight goes: he tips back and to the side, the chair starts to swivel out from under him
+      { t: 1.02, e: E_IO, rx: -0.3, rz: 0.24, bx: 0.07, bz: -0.03, th: 0.05, hx: 0.15, hy: 0.25, hz: 0.12, ccx: -0.04, cry: 0.18, np: -2.05, ns: -1.7, fp: -2.15, fs: -1.0 },
+      // over the edge of the seat: back and sideways, the chair skids and spins away, the arms windmill
+      { t: 1.36, e: E_ACC, rx: -0.95, rz: 0.5, ry: 0.12, bx: 0.3, bz: -0.18, by: -0.1, th: 0.1, ccx: -0.24, cry: 0.65, hx: -0.2, hy: 0.3, hz: 0.18, lift: 0.4, np: -1.65, ns: -1.5, fp: -2.45, fs: -1.05 },
+      // the carpet: the big round back slams down
+      { t: 1.56, e: E_ACC, rx: RX - 0.04, rz: 0.4, ry: 0.2, bx: 0.42, bz: -0.34, by: BY, th: 0, ccx: -0.36, cry: 1.05, hx: -0.08, hy: 0.4, hz: 0.1, lift: 1, bj: 0, np: -1.5, ns: -1.6, fp: -2.55, fs: -0.88 },
+      // he bounces on the belly and back: the arms and head, still moving, flop up and slap down after him
+      { t: 1.68, e: E_DEC, rx: RX + 0.13, by: BY + 0.045, rz: 0.3, bj: 0.09, hx: 0.2, hy: 0.58, np: -1.62, ns: -1.5, fp: -2.5, fs: -1.0, cry: 1.12 },
+      { t: 1.8, e: E_ACC, rx: RX - 0.02, by: BY, rz: RZ, bj: -0.06, hx: HX, np: NP, ns: NS, fp: FP, fs: FS },
+      // rocking on the round back like an upturned turtle, weaker and weaker; the head lolls over
+      { t: 1.93, e: E_DEC, rx: RX + 0.05, by: BY + 0.012, rz: 0.28, bj: 0.045, hx: HX + 0.04, hy: HY + 0.08, fp: FP + 0.08 },
+      { t: 2.06, e: E_ACC, rx: RX, by: BY, rz: RZ + 0.01, bj: -0.025, hx: HX, hy: HY - 0.06, fp: FP },
+      { t: 2.2, e: E_IO, rz: 0.31, bj: 0.015, hy: HY + 0.03, fp: FP + 0.05 },
+      { t: 2.34, e: E_IO, rz: RZ, bj: -0.005, hy: HY - 0.02, fp: FP },
+      { t: 2.48, e: E_IO, rz: RZ - 0.02, bj: 0 },
+      { t: FALL_S, e: E_IO, rx: RX, rz: RZ, by: BY, hx: HX, hy: HY, hz: 0.1, np: NP, ns: NS, fp: FP, fs: FS },
+    ],
+    lastRow(react),
+  );
+  return { react, fall };
+}
+
 /** The human: the camera. Shake builds, the hit throws the head back, the chair tips over backwards, the view goes dark. */
 function playerClips(): { react: Clip; fall: Clip } {
   const react = buildClip(
@@ -369,6 +450,32 @@ function fishBust(): Clip {
       { t: BUST_S, e: E_IO, sc: 0, by: -0.05, spin: -2.8, trem: 0.6 },
     ],
     init,
+  );
+}
+
+/**
+ * All-In Allan: throws both hands up to the heavens ("WHY?!"), they flop down at his sides, he sags into the chair, belly and
+ * all, shakes his head "unbelievable", then throws his hands up once more ("I'm OUT!") and swivels away with them up in the
+ * air, and is gone. His rigid arms only move through the side plane (never through the table), and are up above the rail while
+ * he swivels (hanging at his sides they would sweep through the table).
+ */
+function allanBust(): Clip {
+  return buildClip(
+    [
+      { t: 0.18, e: E_IMP, np: AL_UP, ns: -0.9, fp: AL_UP, fs: -0.9, rx: -0.14, hx: -0.45, by: 0.02, bj: -0.03, trem: 0.4 },
+      { t: 0.6, e: E_IO, hx: -0.55, ns: -1.0, fs: -1.0, trem: 0.55 },
+      // the arms flop down at his sides, he sags into the chair
+      { t: 0.92, e: E_ACC, ns: -2.65, fs: -2.65, rx: 0.08, hx: 0.55, by: -0.025, bj: 0.06, trem: 0 },
+      { t: 1.04, e: E_DEC, ns: -2.5, fs: -2.5, rx: 0.06, bj: -0.02 },
+      { t: 1.14, e: E_IO, ns: -2.56, fs: -2.56, hy: 0.3, bj: 0.01 },
+      { t: 1.26, e: E_IO, hy: -0.3, bj: 0 },
+      // "I'm OUT!": both hands up again, and he turns his back on the table
+      { t: SPIN_FROM, e: E_IO, np: AL_UP, ns: -0.88, fp: AL_UP, fs: -0.88, hy: 0, rx: -0.05, hx: -0.15, by: 0 },
+      { t: SPIN_TO, e: E_IO, spin: 2.6, ns: -0.95, fs: -0.95, rx: 0, hx: 0 },
+      { t: SHRINK_FROM, e: E_LIN },
+      { t: BUST_S, e: E_IO, sc: 0, by: -0.05, spin: 3.0 },
+    ],
+    defaults(),
   );
 }
 
@@ -656,6 +763,26 @@ const tv2 = new THREE.Vector3();
 const tv3 = new THREE.Vector3();
 const tBox = new THREE.Box3();
 
+/** The lowest point (world y) of every visible mesh vertex under `root` (exact, unlike a box around rotated parts). Once per shot. */
+function lowestY(root: THREE.Object3D): number {
+  let minY = Infinity;
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible) return;
+    const pos = mesh.geometry?.getAttribute('position');
+    if (!pos) return;
+    const e = mesh.matrixWorld.elements;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const wy = (e[1] * x + e[5] * y + e[9] * z + e[13]) / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+      if (wy < minY) minY = wy;
+    }
+  });
+  return minY;
+}
+
 interface SeatSpec {
   react: Clip;
   fall: Clip;
@@ -666,6 +793,21 @@ interface SeatSpec {
   limbs?: LimbsSpec;
   /** Where he bleeds from; no blood when absent. */
   wound?: WoundSpec;
+  /** A model made of separate rigid nodes with their own pivots (both arms swing, the body jiggles); see SeatDeath.setModel. */
+  rigid?: RigidSpec;
+}
+
+/**
+ * A model whose parts are separate glTF nodes with their pivots baked in (All-In Allan): the death drives the nodes directly
+ * (both arms about their shoulders with channels np/ns/fp/fs, the body node's belly jiggle with bj) and puts them back exactly
+ * as they were on revive. The entry/exit wound is fitted to the body node's real front / back surface when the model loads.
+ */
+export interface RigidSpec {
+  /** the arm node on the model's +x side and the one on its -x side (each a rigid arm rotated about its own origin = shoulder) */
+  armPlusX: string;
+  armMinusX: string;
+  /** the torso node (belly jiggle, wound fitting) */
+  body: string;
 }
 
 /** Model parts that swing as one piece about a pivot (glTF model space). */
@@ -695,7 +837,10 @@ const FOX_WOUND: WoundSpec = { front: [0.035, 0.52, 0.102], back: [0.03, 0.5, -0
 const PUG_WOUND: WoundSpec = { front: [0.03, 0.4, 0.212], back: [0.02, 0.38, -0.15] };
 /** Little Fish (assets/fish.glb): the shirt below his fins, beside the tie, and his back. */
 const FISH_WOUND: WoundSpec = { front: [0.045, 0.3, 0.164], back: [0.02, 0.32, -0.19] };
-const WOUNDS: Record<'pug' | 'fox' | 'fish', WoundSpec> = { pug: PUG_WOUND, fox: FOX_WOUND, fish: FISH_WOUND };
+/** All-In Allan (assets/allan.glb): the belly of his Hawaiian shirt, right of the buttons, and his back (refitted to the real surface by setModel). */
+const ALLAN_WOUND: WoundSpec = { front: [0.07, 0.44, 0.38], back: [0.05, 0.46, -0.23] };
+const ALLAN_RIGID: RigidSpec = { armPlusX: 'A_ArmR', armMinusX: 'A_ArmL', body: 'A_Body' };
+const WOUNDS: Record<DeathSeat, WoundSpec> = { pug: PUG_WOUND, fox: FOX_WOUND, fish: FISH_WOUND, allan: ALLAN_WOUND };
 
 type RestProvider = (seat: SeatId, out: THREE.Vector3) => boolean;
 
@@ -730,6 +875,27 @@ class SeatDeath {
   private readonly tailAxis = new THREE.Vector3(0, 1, 0);
   private blood: BloodFX | null = null;
   private stainParent: THREE.Object3D | null = null;
+  /** where he bleeds (the spec's, or refitted to the loaded model's surface) */
+  private wound: WoundSpec | undefined;
+  // rigid nodes (RigidSpec): the arm on the model's +x / -x side, the body; their authored pose, and the pose the death started from
+  private armP: THREE.Object3D | null = null;
+  private armM: THREE.Object3D | null = null;
+  private bodyNode: THREE.Object3D | null = null;
+  private readonly armPRest = new THREE.Quaternion();
+  private readonly armMRest = new THREE.Quaternion();
+  private readonly armPFrom = new THREE.Quaternion();
+  private readonly armMFrom = new THREE.Quaternion();
+  private readonly bodyScale = new THREE.Vector3(1, 1, 1);
+  // ... and the model root and the arms' scale (the scene's own animation may lean the model and stretch the arms: undone at the start)
+  private rigidModel: THREE.Object3D | null = null;
+  private readonly modelQRest = new THREE.Quaternion();
+  private readonly modelPRest = new THREE.Vector3();
+  private readonly modelQFrom = new THREE.Quaternion();
+  private readonly modelPFrom = new THREE.Vector3();
+  private readonly armPScale = new THREE.Vector3(1, 1, 1);
+  private readonly armMScale = new THREE.Vector3(1, 1, 1);
+  private readonly armPScaleFrom = new THREE.Vector3(1, 1, 1);
+  private readonly armMScaleFrom = new THREE.Vector3(1, 1, 1);
 
   constructor(
     readonly seat: SeatId,
@@ -747,6 +913,7 @@ class SeatDeath {
     this.yaw = chair.rotation.y;
     this.c = Math.cos(this.yaw);
     this.s = Math.sin(this.yaw);
+    this.wound = spec.wound;
   }
 
   setHead(h: THREE.Object3D | null): void {
@@ -768,6 +935,7 @@ class SeatDeath {
   setModel(model: THREE.Object3D): void {
     const spec = this.spec.limbs;
     this.stainParent = model;
+    if (this.spec.rigid) this.setRigidModel(model, this.spec.rigid);
     if (!spec) return;
     const legs = model.getObjectByName(spec.legs.names[0]);
     const parent = legs?.parent;
@@ -794,6 +962,82 @@ class SeatDeath {
     this.stainParent = parent;
   }
 
+  /**
+   * Rigid-node model (Allan): finds the arm and body nodes, remembers their authored pose (revive restores it) and fits the
+   * wound onto the body's real surface: the entry on the front of the belly, the exit on the back, at the spec's x / y.
+   */
+  private setRigidModel(model: THREE.Object3D, spec: RigidSpec): void {
+    if (this.phase !== 0) this.restoreRigid();
+    this.armP = model.getObjectByName(spec.armPlusX) ?? null;
+    this.armM = model.getObjectByName(spec.armMinusX) ?? null;
+    this.bodyNode = model.getObjectByName(spec.body) ?? null;
+    this.rigidModel = this.armP || this.armM ? model : null;
+    this.modelQRest.copy(model.quaternion);
+    this.modelPRest.copy(model.position);
+    if (this.armP) this.armPRest.copy(this.armP.quaternion);
+    if (this.armM) this.armMRest.copy(this.armM.quaternion);
+    if (this.armP) this.armPScale.copy(this.armP.scale);
+    if (this.armM) this.armMScale.copy(this.armM.scale);
+    if (this.bodyNode) this.bodyScale.copy(this.bodyNode.scale);
+    const w = this.spec.wound;
+    if (!w || !this.bodyNode) return;
+    model.updateWorldMatrix(true, true);
+    const toModel = new THREE.Matrix4().copy(model.matrixWorld).invert();
+    const m = new THREE.Matrix4();
+    const p = new THREE.Vector3();
+    let front = -Infinity;
+    let back = Infinity;
+    this.bodyNode.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const pos = mesh.isMesh ? mesh.geometry?.getAttribute('position') : undefined;
+      if (!pos) return;
+      m.multiplyMatrices(toModel, mesh.matrixWorld);
+      for (let i = 0; i < pos.count; i++) {
+        p.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(m);
+        if (Math.abs(p.x - w.front[0]) < 0.05 && Math.abs(p.y - w.front[1]) < 0.05) front = Math.max(front, p.z);
+        if (Math.abs(p.x - w.back[0]) < 0.06 && Math.abs(p.y - w.back[1]) < 0.06) back = Math.min(back, p.z);
+      }
+    });
+    this.wound = {
+      front: [w.front[0], w.front[1], Number.isFinite(front) ? front : w.front[2]],
+      back: [w.back[0], w.back[1], Number.isFinite(back) ? back : w.back[2]],
+    };
+  }
+
+  /** The rigid nodes take over from wherever the scene left them (the arm rig lets go of them first). */
+  private grabRigid(): void {
+    if (!this.armP && !this.armM) return;
+    if (this.rig) this.rig.setPose(tv1.set(0, 0, 0), 0, 0);
+    this.armDone = true; // the death owns his arms, not the IK rig
+    if (this.armP) this.armPFrom.copy(this.armP.quaternion);
+    if (this.armM) this.armMFrom.copy(this.armM.quaternion);
+    if (this.armP) this.armPScaleFrom.copy(this.armP.scale);
+    if (this.armM) this.armMScaleFrom.copy(this.armM.scale);
+    if (this.rigidModel) {
+      this.modelQFrom.copy(this.rigidModel.quaternion);
+      this.modelPFrom.copy(this.rigidModel.position);
+    }
+  }
+
+  private restoreRigid(): void {
+    this.armP?.quaternion.copy(this.armPRest);
+    this.armM?.quaternion.copy(this.armMRest);
+    this.armP?.scale.copy(this.armPScale);
+    this.armM?.scale.copy(this.armMScale);
+    this.bodyNode?.scale.copy(this.bodyScale);
+    this.rigidModel?.quaternion.copy(this.modelQRest);
+    this.rigidModel?.position.copy(this.modelPRest);
+  }
+
+  /** One rigid arm: rest * Rz(out * swing) * Rx(pitch), blended in from where the arm was when the death began. */
+  private poseRigidArm(node: THREE.Object3D, rest: THREE.Quaternion, from: THREE.Quaternion, out: number, pitch: number, swing: number, k: number): void {
+    tq1.setFromAxisAngle(Z_AXIS, out * swing);
+    tq2.setFromAxisAngle(X_AXIS, pitch);
+    tq3.copy(rest).multiply(tq1).multiply(tq2);
+    if (k < 1) tq3.copy(from).slerp(tq3, k);
+    node.quaternion.copy(tq3);
+  }
+
   /** The gun is levelled at him: start the fear reaction. (shooterX/Z: the monster's chair, table-local.) */
   aim(shooterX: number, shooterZ: number): void {
     if (this.phase !== 0) return;
@@ -814,6 +1058,7 @@ class SeatDeath {
     this.lookYaw = Math.max(-0.95, Math.min(0.95, Math.atan2(lx, lz) * 0.85));
     this.saveHead();
     this.armUpReady = false;
+    this.grabRigid();
   }
 
   private saveHead(): void {
@@ -836,6 +1081,7 @@ class SeatDeath {
     this.armDone = false;
     this.armUpReady = false;
     this.saveHead();
+    this.grabRigid();
     // the exit starts from the calm sitting pose: pose it once so the first frame has no jump
     sample(this.spec.bust, 0, this.v);
   }
@@ -853,8 +1099,8 @@ class SeatDeath {
     this.t = 0;
     this.measureLift();
     const table = this.group.parent;
-    if (this.spec.wound && table) {
-      if (!this.blood) this.blood = new BloodFX(table, this.group, this.stainParent ?? this.group, this.spec.wound);
+    if (this.wound && table) {
+      if (!this.blood) this.blood = new BloodFX(table, this.group, this.stainParent ?? this.group, this.wound);
       this.blood.start(this.cx0 - shooterX, this.cz0 - shooterZ);
     }
     if (this.rig && !this.rest.get(this.seat, tv1)) {
@@ -879,6 +1125,7 @@ class SeatDeath {
     this.legPivot?.quaternion.identity();
     this.armPivot?.quaternion.identity();
     this.tailPivot?.quaternion.identity();
+    this.restoreRigid();
     this.blood?.reset();
     this.restoreHead();
     this.armDone = false;
@@ -900,9 +1147,14 @@ class SeatDeath {
     this.lift = 0;
     this.pose(0, false);
     this.group.updateWorldMatrix(true, true);
-    tBox.makeEmpty();
-    tBox.setFromObject(this.group);
-    const minY = tBox.min.y;
+    let minY: number;
+    if (this.spec.rigid && this.bodyNode) {
+      minY = lowestY(this.group);
+    } else {
+      tBox.makeEmpty();
+      tBox.setFromObject(this.group);
+      minY = tBox.min.y;
+    }
     this.lift = Number.isFinite(minY) ? Math.max(-0.3, Math.min(0.3, FLOOR_Y - minY)) : 0;
     sample(this.spec.fall, 0, this.v);
     this.pose(0, false);
@@ -982,6 +1234,26 @@ class SeatDeath {
       this.armPivot.quaternion.copy(tq1).multiply(tq2);
     }
     if (this.tailPivot) this.tailPivot.quaternion.setFromAxisAngle(this.tailAxis, v[IDX.tl]);
+    // the rigid nodes (Allan): both arms (near = the arm on the side he falls to), the belly
+    if (this.armP || this.armM) {
+      const k = this.phase === 1 || this.phase === 4 ? ease(E_IO, Math.min(1, this.t / 0.25)) : 1;
+      const nearP = side > 0;
+      if (this.armP) this.poseRigidArm(this.armP, this.armPRest, this.armPFrom, 1, v[nearP ? IDX.np : IDX.fp], v[nearP ? IDX.ns : IDX.fs], k);
+      if (this.armM) this.poseRigidArm(this.armM, this.armMRest, this.armMFrom, -1, v[nearP ? IDX.fp : IDX.np], v[nearP ? IDX.fs : IDX.ns], k);
+      // whatever lean / arm stretch the scene had going blends back to the authored model pose
+      this.armP?.scale.lerpVectors(this.armPScaleFrom, this.armPScale, k);
+      this.armM?.scale.lerpVectors(this.armMScaleFrom, this.armMScale, k);
+      const m = this.rigidModel;
+      if (m) {
+        m.quaternion.copy(this.modelQFrom).slerp(this.modelQRest, k);
+        m.position.lerpVectors(this.modelPFrom, this.modelPRest, k);
+      }
+    }
+    if (this.bodyNode) {
+      const bj = v[IDX.bj];
+      const bs = this.bodyScale;
+      this.bodyNode.scale.set(bs.x * (1 + 0.4 * bj), bs.y, bs.z * (1 + bj));
+    }
 
     // the head
     const h = this.head;
@@ -1252,8 +1524,16 @@ class TiltBust {
 /*  The system                                                                */
 /* -------------------------------------------------------------------------- */
 
-export type DeathSeat = 'pug' | 'fox' | 'fish';
-const SEATS: readonly DeathSeat[] = ['pug', 'fox', 'fish'];
+export type DeathSeat = 'pug' | 'fox' | 'fish' | 'allan';
+const SEATS: readonly DeathSeat[] = ['pug', 'fox', 'fish', 'allan'];
+
+/** Per seat: the shot clips, the bust-out exit, the tremble (positional m, rotational rad, Hz), hinged limbs / rigid nodes. */
+const SEAT_DEFS: Record<DeathSeat, { clips: () => { react: Clip; fall: Clip }; bust: () => Clip; trem: SeatSpec['trem']; limbs?: LimbsSpec; rigid?: RigidSpec }> = {
+  pug: { clips: pugClips, bust: pugBust, trem: { pos: 0.0008, rot: 0.03, hz: 5.5 } },
+  fox: { clips: foxClips, bust: foxBust, trem: { pos: 0.0015, rot: 0.02, hz: 9 }, limbs: FOX_LIMBS },
+  fish: { clips: fishClips, bust: fishBust, trem: { pos: 0.004, rot: 0.03, hz: 38 } },
+  allan: { clips: allanClips, bust: allanBust, trem: { pos: 0.0022, rot: 0.025, hz: 7 }, rigid: ALLAN_RIGID },
+};
 
 export class DeathSystem {
   private readonly seats: Partial<Record<DeathSeat, SeatDeath>> = {};
@@ -1275,15 +1555,13 @@ export class DeathSystem {
 
   /** A seated character that can be shot. `group` holds the model (at the seat), `chair` is its chair group. */
   register(seat: DeathSeat, group: THREE.Group, chair: THREE.Group): void {
-    const clips = seat === 'pug' ? pugClips() : seat === 'fox' ? foxClips() : fishClips();
-    const trem = seat === 'fish' ? { pos: 0.004, rot: 0.03, hz: 38 } : seat === 'fox' ? { pos: 0.0015, rot: 0.02, hz: 9 } : { pos: 0.0008, rot: 0.03, hz: 5.5 };
-    const bust = seat === 'pug' ? pugBust() : seat === 'fox' ? foxBust() : fishBust();
-    const fox = seat === 'fox';
+    const def = SEAT_DEFS[seat];
+    const clips = def.clips();
     this.seats[seat] = new SeatDeath(
       seat,
       group,
       chair,
-      { react: clips.react, fall: clips.fall, bust, trem, limbs: fox ? FOX_LIMBS : undefined, wound: WOUNDS[seat] },
+      { react: clips.react, fall: clips.fall, bust: def.bust(), trem: def.trem, limbs: def.limbs, wound: WOUNDS[seat], rigid: def.rigid },
       this.rest,
     );
   }

@@ -19,6 +19,8 @@ import {
 } from './poker/poker-types';
 import { ChipCarry, ChipPile, ChipSet } from './poker/poker-chips';
 import type { ArmRig } from './poker/poker-arms';
+import { ALLAN_SPOTS } from './poker/allan-character';
+import type { SeatShow, ShowTiming } from './poker/allan-character';
 
 /**
  * Renders a live Texas Hold'em hand on the poker table group of the casino floor:
@@ -46,16 +48,17 @@ const BOARD_SPACING = 0.15;
 const BOARD_Z = 0.05;
 
 /** The decorative stacks of the quiet table: everybody starts a tournament with STARTING_STACK (200). */
-const IDLE_STACK: Readonly<Record<SeatId, number>> = { pug: 200, tilt: 200, fox: 200, fish: 200, player: 200 };
+const IDLE_STACK: Readonly<Record<SeatId, number>> = { pug: 200, tilt: 200, fox: 200, allan: 200, fish: 200, player: 200 };
 /** What a busted AI mutters on his way out (bubble over his chair). The human has no bubble. */
 const BUST_LINE: Readonly<Record<SeatId, string>> = {
   pug: "Bah! Beginner's luck...",
   tilt: 'ARRRGH!!!',
   fox: 'Easy come, easy go.',
   fish: 'Glub... I am out!',
+  allan: 'One more hand... just ONE more!',
   player: '',
 };
-const BUBBLE_Y: Readonly<Record<SeatId, number>> = { pug: 1.7, tilt: 2.4, fox: 2.2, fish: 1.75, player: 1.6 };
+const BUBBLE_Y: Readonly<Record<SeatId, number>> = { pug: 1.7, tilt: 2.4, fox: 2.2, allan: 2.0, fish: 1.75, player: 1.6 };
 /**
  * The little caption that floats beside the Tilt Monster's head when his meter moves ("+8%  beaten by You"): its height, and how far
  * it sits sideways (metres along the ring, towards the player's side so it is in view from the player's chair). His speech bubble
@@ -84,6 +87,8 @@ const SPOTS: Readonly<Record<SeatId, SeatSpots>> = {
   tilt: { stack: { lx: -0.34, d: 0.8 }, bet: { lx: -0.22, d: 0.98 } },
   fox: { stack: { lx: -0.2, d: 0.88 }, bet: { lx: -0.16, d: 1.04 } },
   fish: { stack: { lx: -0.1, d: 0.74 }, bet: { lx: -0.08, d: 0.84 } },
+  // All-In Allan: his rigid arms rest on the rail; the stack lies just past it, where he can sweep it in with both arms
+  allan: ALLAN_SPOTS,
   // the player's own chips sit just beyond the rail where the camera can see them
   player: { stack: { lx: -0.34, d: 0.92 }, bet: { lx: -0.06, d: 1.14 } },
 };
@@ -94,13 +99,13 @@ const EDGE = 0.44;
 const RAIL_IN = 0.65;
 const RAIL_Y = 0.99;
 const HOVER = 0.045;
-const WRIST_BACK: Readonly<Record<SeatId, number>> = { pug: 0.06, tilt: 0.1, fox: 0.06, fish: 0.26, player: 0 };
+const WRIST_BACK: Readonly<Record<SeatId, number>> = { pug: 0.06, tilt: 0.1, fox: 0.06, allan: 0.1, fish: 0.26, player: 0 };
 /** Seats whose authored resting arm lies inside the rail: resting hand (character-local x, world y, d) set by IK. */
 const IK_REST: Partial<Record<SeatId, [number, number, number]>> = { pug: [-0.2, 1.0, 0.5], fox: [-0.2, 1.0, 0.5], tilt: [-0.2, 1.0, 0.5] };
 /** Seconds of each part of a bet: reach, grab, push forward, let go, return. */
 const REACH = { reach: 0.55, grab: 0.25, push: 0.55, rel: 0.15, back: 0.6 };
 /** How far each character bends forward to reach (the tilt monster is a bulky brute with long arms and leans a little less). */
-const BEND_SCALE: Readonly<Record<SeatId, number>> = { pug: 1, tilt: 0.7, fox: 1, fish: 1, player: 0 };
+const BEND_SCALE: Readonly<Record<SeatId, number>> = { pug: 1, tilt: 0.7, fox: 1, allan: 1, fish: 1, player: 0 };
 const NO_ARM = { reach: 0.04, grab: 0.1, push: 0.45, rel: 0.05, back: 0 };
 
 interface Frame {
@@ -121,6 +126,8 @@ interface Gesture {
   mucked: boolean;
   /** The bet this seat will have once the chips are down (kind 'chips'). */
   betAfter: number;
+  /** Played by the character itself (a SeatShow, e.g. All-In Allan): the view only moves the chips / cards on this timeline. */
+  show: ShowTiming | null;
 }
 
 /** The Fox's card steal: his arm stretches across the table, swaps one of the human's hole cards for one of his, and snaps back. */
@@ -609,24 +616,28 @@ export class PokerTableView {
   private readonly carry = {} as Record<SeatId, ChipCarry>;
   private readonly frame = {} as Record<SeatId, Frame>;
   private readonly arms: Partial<Record<SeatId, ArmRig>> = {};
+  /** Characters that play some gestures themselves (All-In Allan: his all-in, fold and check). */
+  private readonly shows: Partial<Record<SeatId, SeatShow>> = {};
+  /** Seats whose piles are hopping because somebody slammed the table (reset to the table top when it is over). */
+  private bounceSeat: SeatId | null = null;
   private readonly shoulder0: Partial<Record<SeatId, THREE.Vector3>> = {};
-  private readonly spotSide: Record<SeatId, number> = { pug: 1, tilt: 1, fox: 1, fish: 1, player: 1 };
+  private readonly spotSide: Record<SeatId, number> = { pug: 1, tilt: 1, fox: 1, allan: 1, fish: 1, player: 1 };
   private readonly gestures = new Map<SeatId, Gesture>();
   /** Seats whose arm somebody else is driving right now (the Tilt Monster while he shoots): their gestures are paused. */
-  private readonly armBusy: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  private readonly armBusy: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, allan: false, fish: false, player: false };
   /** The Fox's card steal in progress (see onCardSwap). */
   private steal: Steal | null = null;
   /** Hands are being shown (showdown, all-in run-out): only then do the human's cards lie face up on the table. */
   private handsShown = false;
   private readonly stealPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Shot dead: no cards, no chips in play, no bubbles, never reaches for chips again until the table is reset. */
-  private readonly dead: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  private readonly dead: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, allan: false, fish: false, player: false };
   /** Seconds since the shot event for the victim (-1 = nobody). The leftovers on the table vanish when the death is over. */
-  private readonly deathClock: Record<SeatId, number> = { pug: -1, tilt: -1, fox: -1, fish: -1, player: -1 };
+  private readonly deathClock: Record<SeatId, number> = { pug: -1, tilt: -1, fox: -1, allan: -1, fish: -1, player: -1 };
   /** Busted (or shot) out of the tournament: no cards, no chips, no bubbles, no arms, no button, no glow until the next tournament. */
-  private readonly out: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  private readonly out: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, allan: false, fish: false, player: false };
   /** The `loot` event of this shot victim has arrived (otherwise his stack pile is cleared a moment after he is down). */
-  private readonly looted: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, fish: false, player: false };
+  private readonly looted: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, allan: false, fish: false, player: false };
   private lastPhase = 'away';
   /** The seat the active-seat glow sits at. */
   private glowSeat: SeatId | null = null;
@@ -635,13 +646,13 @@ export class PokerTableView {
   private readonly flightCarries: ChipCarry[] = [];
 
   // what the snapshot says ...
-  private readonly tStack: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, fish: 0, player: 0 };
-  private readonly tBet: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, fish: 0, player: 0 };
+  private readonly tStack: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, allan: 0, fish: 0, player: 0 };
+  private readonly tBet: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, allan: 0, fish: 0, player: 0 };
   private tPot = 0;
   // ... and what is drawn while a hand is still moving chips about
-  private readonly hStack: Record<SeatId, number | null> = { pug: null, tilt: null, fox: null, fish: null, player: null };
-  private readonly hBet: Record<SeatId, number | null> = { pug: null, tilt: null, fox: null, fish: null, player: null };
-  private readonly stackPending: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, fish: 0, player: 0 };
+  private readonly hStack: Record<SeatId, number | null> = { pug: null, tilt: null, fox: null, allan: null, fish: null, player: null };
+  private readonly hBet: Record<SeatId, number | null> = { pug: null, tilt: null, fox: null, allan: null, fish: null, player: null };
+  private readonly stackPending: Record<SeatId, number> = { pug: 0, tilt: 0, fox: 0, allan: 0, fish: 0, player: 0 };
   private potAdjust = 0;
   private settle: { winners: Array<{ seat: SeatId; won: number }>; uncontested: boolean } | null = null;
   private readonly tmpA = new THREE.Vector3();
@@ -954,7 +965,9 @@ export class PokerTableView {
 
   private cancelSeat(seat: SeatId): void {
     this.finishChips(seat);
+    if (this.gestures.get(seat)?.show) this.endBounce();
     this.gestures.delete(seat);
+    this.shows[seat]?.cancel(true);
     this.poseRest(seat);
   }
 
@@ -1107,11 +1120,22 @@ export class PokerTableView {
   onAction(seat: SeatId, record: ActionRecord, text: string): void {
     if (this.dead[seat] || this.out[seat]) return;
     this.think[seat].visible = false;
-    this.bubbles[seat].show(text, 2.5);
+    // a character with his own show (All-In Allan) plays it; the chips / cards follow its timeline
+    const show = this.idle ? undefined : this.shows[seat];
+    const allIn = !!show && record.amount > 0 && record.allIn && (record.kind === 'raise' || record.kind === 'call');
+    const timing = allIn && show ? show.allIn() : null;
+    this.bubbles[seat].show(timing?.line ?? text, timing?.line ? 2.8 : 2.5);
     if (this.idle) return;
-    if (record.amount > 0) this.startChips(seat, Math.floor(record.amount));
-    else if (record.kind === 'check' && this.arms[seat]) this.startGesture(seat, 'check');
-    else if (record.kind === 'fold' && this.arms[seat]) this.startGesture(seat, 'fold');
+    if (record.amount > 0) this.startChips(seat, Math.floor(record.amount), timing);
+    else if (record.kind === 'check' && (show || this.arms[seat])) this.startGesture(seat, 'check', show);
+    else if (record.kind === 'fold' && (show || this.arms[seat])) this.startGesture(seat, 'fold', show);
+  }
+
+  /** A character that plays its own gestures (see SeatShow); null removes it. */
+  attachShow(seat: SeatId, show: SeatShow | null): void {
+    this.shows[seat]?.cancel(true);
+    if (show) this.shows[seat] = show;
+    else delete this.shows[seat];
   }
 
   /**
@@ -1580,6 +1604,30 @@ export class PokerTableView {
   }
 
 
+  /** A dismissive flick (All-In Allan's fold): the cards sail face down into the muck in a lazy, spinning arc. */
+  private tossCards(seat: SeatId): void {
+    const slots = this.hole[seat];
+    for (let c = 0; c < 2; c++) {
+      const slot = slots[c];
+      this.put(
+        slot,
+        slot.card,
+        false,
+        this.deckX + 0.13 + c * 0.03,
+        this.TOP + 0.007 + c * 0.001,
+        this.deckZ - 0.03 + c * 0.03,
+        1.3 + c * 1.1,
+        SCALE_HOLE * 0.9,
+        true,
+        c * 0.07,
+        false,
+        0.6,
+        true,
+      );
+      slot.lift = 0.28;
+    }
+  }
+
   /** The Tilt Monster busts: he hurls his cards across the felt into the muck (a fast, high arc), spinning. */
   private throwCards(seat: SeatId): void {
     const slots = this.hole[seat];
@@ -1707,8 +1755,9 @@ export class PokerTableView {
     return out.add(pile.group.position);
   }
 
-  private startChips(seat: SeatId, amount: number): void {
+  private startChips(seat: SeatId, amount: number, show: ShowTiming | null = null): void {
     this.finishChips(seat);
+    if (this.gestures.get(seat)?.show) this.endBounce();
     this.hStack[seat] = this.tStack[seat];
     this.hBet[seat] = this.tBet[seat];
     this.gestures.set(seat, {
@@ -1720,13 +1769,15 @@ export class PokerTableView {
       released: false,
       mucked: false,
       betAfter: this.tBet[seat] + amount,
+      show,
     });
   }
 
-  private startGesture(seat: SeatId, kind: 'check' | 'fold'): void {
+  private startGesture(seat: SeatId, kind: 'check' | 'fold', show?: SeatShow): void {
     const old = this.gestures.get(seat);
     if (old) return;
-    this.gestures.set(seat, { seat, kind, t: 0, amount: 0, grabbed: false, released: false, mucked: false, betAfter: 0 });
+    const timing = show ? (kind === 'check' ? show.check() : show.fold()) : null;
+    this.gestures.set(seat, { seat, kind, t: 0, amount: 0, grabbed: false, released: false, mucked: false, betAfter: 0, show: timing });
   }
 
   /** Puts the chips of a bet that is still being moved down right now (the hand carries on back to rest). */
@@ -1825,8 +1876,12 @@ export class PokerTableView {
 
   /** Drops every chip animation on the spot (a new hand starts, or the table goes quiet). */
   private resetChipMotion(): void {
-    for (const g of this.gestures.values()) this.poseRest(g.seat);
+    for (const g of this.gestures.values()) {
+      if (g.show) this.shows[g.seat]?.cancel(false);
+      this.poseRest(g.seat);
+    }
     this.gestures.clear();
+    this.endBounce();
     for (const f of this.flights) f.carry.set(0);
     this.flights.length = 0;
     for (const seat of SEAT_ORDER) {
@@ -1857,9 +1912,90 @@ export class PokerTableView {
     }
   }
 
+  /**
+   * One frame of a gesture the character plays himself (SeatShow): the view only does what happens on the table at the show's
+   * times: the stack is picked up at `grab` and slides (between his sweeping hands) into the bet pile until `release`, the chips
+   * on the table hop when his palms slam it, the cards fly off at `muck`. Returns true when it is over.
+   */
+  private stepShow(g: Gesture, show: ShowTiming): boolean {
+    const seat = g.seat;
+    if (g.kind === 'chips') {
+      const grab = show.grab ?? 0;
+      const rel = Math.max(grab, show.release ?? grab);
+      if (!g.grabbed && g.t >= grab) {
+        g.grabbed = true;
+        this.hStack[seat] = null;
+        this.carry[seat].set(g.amount);
+        this.refreshPiles();
+      }
+      if (g.grabbed && !g.released) {
+        if (g.t >= rel) {
+          g.released = true;
+          this.hBet[seat] = null;
+          this.carry[seat].set(0);
+          this.refreshPiles();
+        } else {
+          const u = clamp01((g.t - grab) / Math.max(1e-3, rel - grab));
+          const e = easeInOut(u);
+          const S = this.pileTop(this.stackPile[seat], this.tmpA);
+          const Sx = S.x, Sy = S.y, Sz = S.z;
+          const B = this.pileTop(this.betPile[seat], this.tmpA);
+          // shoved over the felt: low, with a little skip in the middle
+          this.carry[seat].group.position.set(
+            Sx + (B.x - Sx) * e,
+            Math.max(this.TOP + 0.004, Sy - 0.03 + (B.y - Sy) * e + 0.025 * Math.sin(Math.PI * u)),
+            Sz + (B.z - Sz) * e,
+          );
+        }
+      }
+    } else if (g.kind === 'fold' && !g.mucked && g.t >= (show.muck ?? 0)) {
+      g.mucked = true;
+      if (this.hole[seat][0].shown && !this.hole[seat][0].hideWhenDone) this.tossCards(seat);
+    }
+    // the slams: everything on the table jumps, his own chips the most
+    if (show.slams && show.slams.length > 0) {
+      let b = 0;
+      for (let i = 0; i < show.slams.length; i++) {
+        const k = (g.t - show.slams[i]) / 0.32;
+        if (k > 0 && k < 1) b += (i === 0 ? 1 : 0.7) * Math.sin(Math.PI * k) * (1 - k);
+      }
+      if (b > 0) this.bounce(seat, b);
+      else if (this.bounceSeat) this.endBounce();
+    }
+    if (g.t >= show.total) {
+      this.endBounce();
+      return true;
+    }
+    return false;
+  }
+
+  /** Lifts the piles by a slam's jump (`b` 0..~1): the slammer's own stack / bet the most, the rest of the table a little. */
+  private bounce(seat: SeatId, b: number): void {
+    this.bounceSeat = seat;
+    const own = 0.03 * b;
+    const rest = 0.012 * b;
+    for (const s of SEAT_ORDER) {
+      const h = s === seat ? own : rest;
+      this.stackPile[s].group.position.y = this.TOP + h;
+      this.betPile[s].group.position.y = this.TOP + h;
+    }
+    this.potPile.group.position.y = this.TOP + rest * 1.4;
+  }
+
+  private endBounce(): void {
+    if (!this.bounceSeat) return;
+    this.bounceSeat = null;
+    for (const s of SEAT_ORDER) {
+      this.stackPile[s].group.position.y = this.TOP;
+      this.betPile[s].group.position.y = this.TOP;
+    }
+    this.potPile.group.position.y = this.TOP;
+  }
+
   /** One frame of a gesture. Returns true when it is over. */
   private stepGesture(g: Gesture, dt: number): boolean {
     g.t += dt;
+    if (g.show) return this.stepShow(g, g.show);
     const seat = g.seat;
     const rig = this.arms[seat];
     const T = rig ? REACH : NO_ARM;

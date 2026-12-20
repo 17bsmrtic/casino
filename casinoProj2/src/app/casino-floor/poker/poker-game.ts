@@ -1,5 +1,5 @@
 /**
- * Timed Texas Hold'em game loop, FREEZE-OUT TOURNAMENT edition. Drives HandEngine, the four injected AIs and the human through PokerEvents.
+ * Timed Texas Hold'em game loop, FREEZE-OUT TOURNAMENT edition. Drives HandEngine, the five injected AIs and the human through PokerEvents.
  * Plain TypeScript: no Angular / Three imports.
  *
  * Rules implemented here (see CONTRACT.md): everybody starts with STARTING_STACK, no rebuys / reloads, a blind clock (BLIND_LEVEL_MS
@@ -369,8 +369,16 @@ export class PokerGame implements IPokerGame {
 
   /* ------------------------------ hand flow ------------------------------ */
 
-  private blankActions(): Record<SeatId, string> { return { pug: '', tilt: '', player: '', fox: '', fish: '' }; }
-  private blankPlaces(): Record<SeatId, number | null> { return { pug: null, tilt: null, player: null, fox: null, fish: null }; }
+  private blankActions(): Record<SeatId, string> {
+    const r = {} as Record<SeatId, string>;
+    for (const s of SEAT_ORDER) r[s] = '';
+    return r;
+  }
+  private blankPlaces(): Record<SeatId, number | null> {
+    const r = {} as Record<SeatId, number | null>;
+    for (const s of SEAT_ORDER) r[s] = null;
+    return r;
+  }
 
   /** Seats still in the tournament, in SEAT_ORDER order. */
   private inSeats(): SeatId[] { return SEAT_ORDER.filter(s => !this.out.has(s)); }

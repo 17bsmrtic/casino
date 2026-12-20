@@ -14,13 +14,13 @@ export const cardName = (c: Card): string => RANK_CHARS[rankOf(c)] + SUIT_CHARS[
 export const isRedSuit = (c: Card): boolean => suitOf(c) === 1 || suitOf(c) === 2;
 
 /** The whale left for the VIP salon; the Tilt Monster took the chair left of the pug. */
-export type SeatId = 'pug' | 'tilt' | 'player' | 'fox' | 'fish';
+export type SeatId = 'pug' | 'tilt' | 'player' | 'fox' | 'allan' | 'fish';
 
-/** Clockwise action order around the table (ascending physical chair index 0, 1, 4, 5, 8). */
-export const SEAT_ORDER: readonly SeatId[] = ['pug', 'tilt', 'player', 'fox', 'fish'];
+/** Clockwise action order around the table (ascending physical chair index 0, 1, 4, 5, 7, 8). */
+export const SEAT_ORDER: readonly SeatId[] = ['pug', 'tilt', 'player', 'fox', 'allan', 'fish'];
 /** Physical chair index (0..8) of each participant at the poker table. */
-export const SEAT_CHAIR: Readonly<Record<SeatId, number>> = { pug: 0, tilt: 1, player: 4, fox: 5, fish: 8 };
-export const SEAT_NAME: Readonly<Record<SeatId, string>> = { pug: 'Old Pug', tilt: 'The Tilt Monster', player: 'You', fox: 'The Fox', fish: 'Little Fish' };
+export const SEAT_CHAIR: Readonly<Record<SeatId, number>> = { pug: 0, tilt: 1, player: 4, fox: 5, allan: 7, fish: 8 };
+export const SEAT_NAME: Readonly<Record<SeatId, string>> = { pug: 'Old Pug', tilt: 'The Tilt Monster', player: 'You', fox: 'The Fox', allan: 'All-In Allan', fish: 'Little Fish' };
 
 /** The seat that owns the pistol and the tilt meter. */
 export const TILT_SEAT: SeatId = 'tilt';
@@ -57,11 +57,11 @@ export const BIG_BLIND = 2;
 /** What the player pays (from the wallet) to sit down. Every character starts with STARTING_STACK. */
 export const ENTRY_FEE = 200;
 export const STARTING_STACK = 200;
-export const ENTRANTS = 5;
+export const ENTRANTS = 6;
 /** Total chips in play for the whole tournament (never changes: conservation is tested). */
 export const PRIZE_POOL = ENTRY_FEE * ENTRANTS;
 /** Prize for 1st, 2nd... place. Sums to PRIZE_POOL. Everybody else gets 0. Quitting forfeits any prize. */
-export const PRIZES: readonly number[] = [700, 300];
+export const PRIZES: readonly number[] = [800, 400];
 export const prizeFor = (place: number): number => PRIZES[place - 1] ?? 0;
 
 /** A blind level lasts this long (milliseconds of game time; the clock is frozen during a kill and while nobody is playing). */
@@ -382,7 +382,7 @@ export interface IPokerGame {
   /** Latest snapshot (same object shape as the `snapshot` event). */
   getSnapshot(): PokerSnapshot;
   /**
-   * Starts a new tournament: the human takes the chair, all five start with STARTING_STACK, level 1 begins, the first hand is dealt.
+   * Starts a new tournament: the human takes the chair, all six start with STARTING_STACK, level 1 begins, the first hand is dealt.
    * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
   sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean }): void;

@@ -4,7 +4,7 @@
  *   describeStyle(seat)   -> one-line character description (tooltips)
  * Plain TypeScript; all randomness goes through ctx.rng so games and tests are reproducible.
  *
- * Tournament play (5 players, 200 chips each, blinds 5/10 rising every 2 minutes) is mostly SHORT-STACK poker: at level 2 everybody has 10 big blinds.
+ * Tournament play (6 players, 200 chips each, blinds 5/10 rising every 2 minutes) is mostly SHORT-STACK poker: at level 2 everybody has 10 big blinds.
  * Every personality therefore sits on the shared push/fold engine of poker-ai-util.ts (shove widths by depth, call-offs from the table equity against
  * the shover's likely range, ICM) and only differs in how it parameterises it (TProfile) and in its "normal" game while the stacks are still deep.
  */
@@ -15,9 +15,11 @@ import {
 } from './poker-ai-util';
 import { FoxAI } from './poker-ai-fox';
 import { TiltAI } from './poker-ai-tilt';
+import { AllanAI } from './poker-ai-allan';
 
 export { FOX } from './poker-ai-fox';
 export { TILT_AI, TiltAI } from './poker-ai-tilt';
+export { ALLAN, AllanAI } from './poker-ai-allan';
 export type { TiltAware } from './poker-ai-tilt';
 
 /* ====================================================================
@@ -403,7 +405,7 @@ class WhaleAI implements PokerAI {
  * ==================================================================== */
 
 /** Every character that has an AI. 'whale' is no longer a seat of the main table (SeatId) - he is waiting for the VIP salon. */
-export type AIKind = 'pug' | 'whale' | 'tilt' | 'fish' | 'fox';
+export type AIKind = 'pug' | 'whale' | 'tilt' | 'fish' | 'fox' | 'allan';
 
 export function createAI(seat: AIKind, rng?: () => number): PokerAI {
   switch (seat) {
@@ -417,6 +419,8 @@ export function createAI(seat: AIKind, rng?: () => number): PokerAI {
       return new FishAI();
     case 'fox':
       return new FoxAI(rng);
+    case 'allan':
+      return new AllanAI();
   }
 }
 
@@ -425,6 +429,7 @@ const STYLES: Record<string, string> = {
   whale: 'The Whale: rich, loose and aggressive. Plays most hands, bets and raises big whenever he hits any piece of the board or a draw, and pays off too lightly.',
   tilt: 'The Tilt Monster: a steamer. Tight and aggressive while calm, but every bad beat and every bully fills his bar: the angrier he gets the more hands he plays, the bigger he bets, the more he shoves. When the bar is full, somebody dies - and when only two are left he goes berserk.',
   fish: 'Little Fish: loose and passive. Limps in with plenty of hands, calls with any piece of the board, and gets his chips in with weak hands, but folds to big bets when he misses.',
+  allan: 'All-In Allan: an old degenerate gambler with exactly one move. Before the flop he either shoves his whole stack or folds: any pair, any ace, two big cards, suited connectors, roughly the top third of hands, wider when he is short or heads-up. If he ever sees a flop for free, any pair or a big draw goes all in too.',
   fox: 'The Fox: the sharp one. Position-aware, thinks in pot odds, ranges and stack sizes, shoves and calls by the numbers, knows what the bubble is worth, and notices how you and the others play.',
 };
 
