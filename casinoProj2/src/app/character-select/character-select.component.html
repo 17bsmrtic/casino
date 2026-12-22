@@ -1,0 +1,116 @@
+@let g = current();
+<main class="select" [style.--accent]="g.color">
+  <canvas #stage class="stage" aria-label="3D preview of the selected character; drag to turn"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="top">
+    <a class="back" routerLink="/" aria-label="Back to the title screen">
+      <span aria-hidden="true">&larr;</span> Back
+    </a>
+    <h1>Choose your gambler</h1>
+    <span class="count">{{ unlockedCount }} / {{ gamblers.length }} unlocked</span>
+  </header>
+
+  <!-- the roster -->
+  <nav class="roster" aria-label="Characters">
+    @for (c of gamblers; track c.id) {
+      <button
+        type="button"
+        class="tile"
+        [class.locked]="c.locked"
+        [class.active]="c.id === g.id"
+        [class.chosen]="c.id === chosen()"
+        [style.--tile]="c.color"
+        [attr.aria-pressed]="c.id === g.id"
+        [attr.aria-label]="c.locked ? c.name + ' (locked)' : c.name"
+        [title]="c.locked ? 'Locked' : c.name"
+        (click)="view(c)"
+      >
+        @if (c.locked) {
+          <svg class="lock" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 10V7a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+            <rect x="4.5" y="10" width="15" height="11" rx="2" fill="currentColor" />
+            <circle cx="12" cy="15.2" r="1.6" fill="#0b0709" />
+          </svg>
+        } @else {
+          <!-- the Rookie: two hole cards -->
+          <svg class="portrait" viewBox="0 0 48 48" aria-hidden="true">
+            <g transform="rotate(-12 18 26)">
+              <rect x="8" y="10" width="20" height="28" rx="2.5" fill="#efe8d8" stroke="#0b0709" stroke-width="1" />
+              <text x="12" y="19" font-family="Georgia, serif" font-size="8" font-weight="700" fill="#0b0709">A</text>
+              <text x="18" y="32" font-family="Georgia, serif" font-size="12" fill="#0b0709">&spades;</text>
+            </g>
+            <g transform="rotate(12 30 26)">
+              <rect x="20" y="10" width="20" height="28" rx="2.5" fill="#efe8d8" stroke="#0b0709" stroke-width="1" />
+              <text x="24" y="19" font-family="Georgia, serif" font-size="8" font-weight="700" fill="#a50012">A</text>
+              <text x="29" y="32" font-family="Georgia, serif" font-size="12" fill="#a50012">&hearts;</text>
+            </g>
+          </svg>
+        }
+        <span class="corner" aria-hidden="true"></span>
+      </button>
+    }
+  </nav>
+
+  <!-- details -->
+  <section class="panel" aria-live="polite">
+    <p class="title">{{ g.locked ? 'Locked' : g.title }}</p>
+    <h2 class="name">{{ g.locked ? '? ? ?' : g.name }}</h2>
+
+    @if (g.locked) {
+      <div class="unlock">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M7 10V7a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+          <rect x="4.5" y="10" width="15" height="11" rx="2" fill="currentColor" />
+        </svg>
+        <div>
+          <p class="label">How to unlock</p>
+          <p>{{ g.unlock }}</p>
+        </div>
+      </div>
+    } @else {
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" [class.on]="tab() === 'overview'" [attr.aria-selected]="tab() === 'overview'" (click)="tab.set('overview')">Overview</button>
+        <button type="button" role="tab" [class.on]="tab() === 'skills'" [attr.aria-selected]="tab() === 'skills'" (click)="tab.set('skills')">Skills</button>
+      </div>
+
+      @if (tab() === 'overview') {
+        <p class="desc">{{ g.description }}</p>
+        <dl class="stats">
+          @for (s of statLabels; track s.key) {
+            <div>
+              <dt>{{ s.label }}</dt>
+              <dd>
+                @for (p of pips; track p) {
+                  <span class="pip" [class.on]="p <= g.stats[s.key]"></span>
+                }
+              </dd>
+            </div>
+          }
+        </dl>
+      } @else {
+        <ul class="skills">
+          @for (a of g.abilities; track a.name) {
+            <li>
+              <span class="slot">{{ a.slot }}</span>
+              <span class="skill-name">{{ a.name }}</span>
+              <span class="skill-text">{{ a.text }}</span>
+            </li>
+          }
+        </ul>
+      }
+    }
+  </section>
+
+  <footer class="bottom">
+    <p class="hint" aria-hidden="true">Drag to turn &bull; Arrows to browse &bull; Enter to play</p>
+    <button type="button" class="ready" [disabled]="g.locked" (click)="ready()">
+      @if (g.locked) {
+        <span>Locked</span>
+      } @else {
+        <span>Ready</span>
+      }
+    </button>
+  </footer>
+</main>

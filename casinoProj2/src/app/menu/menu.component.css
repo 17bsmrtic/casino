@@ -223,6 +223,56 @@
   border-radius: 0.8em;
 }
 
+/* ---------- secondary menu entries (Characters) ---------- */
+.actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: clamp(0.6rem, 2vh, 1.2rem);
+}
+
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7em;
+  margin-left: 0.6rem;
+  padding: 0.35em 0.2em;
+  font: 400 clamp(1.3rem, 2.2vw, 1.75rem) / 1 var(--display);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(239, 232, 216, 0.78);
+  text-decoration: none;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+
+/* a little poker chip as the bullet */
+.secondary .chip {
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--blood) 0 34%, transparent 35%),
+    repeating-conic-gradient(var(--ivory) 0 22.5deg, var(--blood) 22.5deg 45deg);
+  box-shadow: 0 0 0 0.08em rgba(0, 0, 0, 0.6);
+  transition: transform 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.secondary:hover,
+.secondary:focus-visible {
+  color: var(--ivory);
+  transform: translateX(0.25em);
+}
+
+.secondary:hover .chip,
+.secondary:focus-visible .chip {
+  transform: rotate(180deg);
+}
+
+.secondary:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 0.3em;
+}
+
 .hint {
   position: absolute;
   left: clamp(1.5rem, 5vw, 5.5rem);
