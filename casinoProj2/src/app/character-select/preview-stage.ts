@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Gambler } from './characters';
 
 const SEAT_Y = 0.545; // the table characters' glTF origin is the seat of their chair
+const PLATFORM_Y = 0.12; // top of the round platform everything stands on
 
 /**
  * The 3D part of the character select screen (Risk of Rain 2 style): the chosen gambler sits on a stool on a round
@@ -18,6 +19,7 @@ export class PreviewStage {
   private readonly stool = new THREE.Group();
   private readonly rim: THREE.SpotLight;
   private readonly key: THREE.SpotLight;
+  private readonly fill: THREE.DirectionalLight;
   private readonly ring: THREE.Mesh;
   private readonly ringMat: THREE.MeshBasicMaterial;
   private readonly silhouetteMat = new THREE.MeshStandardMaterial({ color: 0x08070a, roughness: 0.55, metalness: 0.1 });
@@ -62,6 +64,11 @@ export class PreviewStage {
     this.key.shadow.mapSize.set(1024, 1024);
     this.key.shadow.bias = -0.0005;
     this.scene.add(this.key, this.key.target);
+
+    // a soft cool fill from the camera side so faces never go black
+    this.fill = new THREE.DirectionalLight('#cbbcff', 0.9);
+    this.fill.position.set(-1.5, 1.8, 5);
+    this.scene.add(this.fill);
 
     this.rim = new THREE.SpotLight('#d3ad5e', 80, 10, 0.6, 0.6, 1.4);
     this.rim.position.set(-0.6, 2.6, -2.8);
@@ -118,17 +125,18 @@ export class PreviewStage {
     const brass = this.own(new THREE.MeshStandardMaterial({ color: '#b08a4a', roughness: 0.35, metalness: 0.8 }));
     const cushion = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.26, 0.24, 0.08, 32)), leather);
     cushion.position.y = SEAT_Y - 0.04;
-    const post = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.035, 0.035, SEAT_Y - 0.2, 12)), brass);
-    post.position.y = (SEAT_Y - 0.08 + 0.12) / 2 + 0.02;
+    const post = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.035, 0.035, SEAT_Y - 0.1, 12)), brass);
+    post.position.y = (SEAT_Y - 0.1) / 2 + 0.02;
     const foot = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.2, 0.24, 0.04, 32)), wood);
-    foot.position.y = 0.14;
+    foot.position.y = 0.02;
     const footRing = new THREE.Mesh(this.own(new THREE.TorusGeometry(0.17, 0.012, 8, 32)), brass);
     footRing.rotation.x = Math.PI / 2;
-    footRing.position.y = 0.3;
+    footRing.position.y = 0.2;
     for (const m of [cushion, post, foot, footRing]) {
       m.castShadow = m.receiveShadow = true;
       this.stool.add(m);
     }
+    this.stool.position.y = PLATFORM_Y;
     this.turntable.add(this.stool, this.holder);
     this.scene.add(this.turntable);
 
@@ -154,11 +162,7 @@ export class PreviewStage {
     this.flash = 1;
     this.clearCurrent();
     const p = g.preview;
-    if (p.kind === 'rookie') {
-      this.stool.visible = true;
-      const r = this.makeRookie();
-      this.mount(r.group, r.anim);
-    } else if (p.kind === 'mystery') {
+    if (p.kind === 'mystery') {
       this.stool.visible = false;
       const q = this.makeMystery(g.color);
       this.mount(q.group, q.anim);
@@ -177,12 +181,13 @@ export class PreviewStage {
         // the table characters' origin is their seat: they sit on the stool; anything standing goes on the floor
         const seated = box.min.y < -0.08;
         this.stool.visible = seated;
-        copy.position.y = seated ? SEAT_Y : 0.12 - box.min.y;
+        copy.position.y = seated ? PLATFORM_Y + SEAT_Y : PLATFORM_Y - box.min.y;
         copy.traverse((o) => {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh) return;
           mesh.castShadow = true;
-          mesh.receiveShadow = true;
+          // no self-shadowing: the spot's shadow map is too coarse for faces (glasses and noses smear dark patches)
+          mesh.receiveShadow = false;
           if (g.locked) mesh.material = this.silhouetteMat;
         });
         this.mount(copy, null);
@@ -249,48 +254,9 @@ export class PreviewStage {
     const c = new THREE.Color(color);
     this.rim.color.copy(c);
     this.rim.intensity = locked ? 140 : 80;
-    this.key.intensity = locked ? 6 : 60; // locked: no front light, just the outline
+    this.key.intensity = locked ? 6 : 150; // locked: no front light, just the outline
+    this.fill.intensity = locked ? 0 : 0.9;
     this.ringMat.color.copy(c);
-  }
-
-  /** You play in first person, so the Rookie is a stack of chips and two face-down cards. */
-  private makeRookie(): { group: THREE.Group; anim: (t: number) => void } {
-    const g = new THREE.Group();
-    g.userData['ownsResources'] = true;
-    const chipTex = this.chipTexture('#b3261e');
-    const edge = new THREE.MeshStandardMaterial({ color: '#b3261e', roughness: 0.5 });
-    const face = new THREE.MeshStandardMaterial({ map: chipTex, roughness: 0.45 });
-    const geo = new THREE.CylinderGeometry(0.11, 0.11, 0.022, 32);
-    for (let i = 0; i < 14; i++) {
-      const chip = new THREE.Mesh(geo, [edge, face, face]);
-      chip.position.set(Math.sin(i * 1.7) * 0.006, SEAT_Y + 0.011 + i * 0.023, Math.cos(i * 2.3) * 0.006);
-      chip.rotation.y = i * 0.9;
-      chip.castShadow = chip.receiveShadow = true;
-      g.add(chip);
-    }
-    const cardGeo = new THREE.BoxGeometry(0.25, 0.35, 0.004);
-    const back = new THREE.MeshStandardMaterial({ map: this.cardBackTexture(), roughness: 0.6 });
-    const cards = new THREE.Group();
-    cards.position.y = 1.35;
-    for (const [x, r] of [
-      [-0.08, 0.12],
-      [0.08, -0.12],
-    ] as const) {
-      const card = new THREE.Mesh(cardGeo, back);
-      card.position.x = x;
-      card.rotation.z = r;
-      card.castShadow = true;
-      cards.add(card);
-    }
-    g.add(cards);
-    return {
-      group: g,
-      anim: (t: number) => {
-        cards.position.y = 1.35 + Math.sin(t * 1.6) * 0.04;
-        // keep the card backs turned towards the camera while the stand turns
-        cards.rotation.y = -g.parent!.parent!.rotation.y + Math.sin(t * 0.7) * 0.35;
-      },
-    };
   }
 
   /** A brand-new character with no model yet: a big glowing question mark. */
@@ -419,54 +385,6 @@ export class PreviewStage {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 128, 128);
     return this.own(new THREE.CanvasTexture(canvas));
-  }
-
-  private chipTexture(color: string): THREE.CanvasTexture {
-    const [canvas, ctx] = canvas2d(128, 128);
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(64, 64, 64, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f2ead8';
-    for (let i = 0; i < 8; i++) {
-      ctx.save();
-      ctx.translate(64, 64);
-      ctx.rotate((i * Math.PI) / 4);
-      ctx.fillRect(-8, -64, 16, 18);
-      ctx.restore();
-    }
-    ctx.strokeStyle = '#f2ead8';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(64, 64, 36, 0, Math.PI * 2);
-    ctx.stroke();
-    const t = new THREE.CanvasTexture(canvas);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  }
-
-  private cardBackTexture(): THREE.CanvasTexture {
-    const [canvas, ctx] = canvas2d(128, 180);
-    ctx.fillStyle = '#efe8d8';
-    ctx.fillRect(0, 0, 128, 180);
-    ctx.fillStyle = '#8c1c18';
-    ctx.fillRect(8, 8, 112, 164);
-    ctx.strokeStyle = 'rgba(239,232,216,0.55)';
-    ctx.lineWidth = 2;
-    for (let i = -180; i < 180; i += 12) {
-      ctx.beginPath();
-      ctx.moveTo(8 + i, 8);
-      ctx.lineTo(8 + i + 164, 172);
-      ctx.moveTo(120 - i, 8);
-      ctx.lineTo(120 - i - 164, 172);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = '#efe8d8';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(14, 14, 100, 152);
-    const t = new THREE.CanvasTexture(canvas);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
   }
 }
 

@@ -1,11 +1,10 @@
 /**
  * The playable characters ("gamblers") shown on the character select screen.
- * Only The Rookie can be played for now; the rest are placeholders for future unlocks.
+ * Only The Hustler can be played for now; the rest are placeholders for future unlocks.
  */
 
 /** How a locked character is shown in the 3D preview. */
 export type Preview =
-  | { kind: 'rookie' } // you: a stack of chips and two hole cards, since you play in first person
   | { kind: 'model'; url: string } // a rival from the table, shown as a dark silhouette while locked
   | { kind: 'mystery' }; // a brand-new character with no model yet: a glowing question mark
 
@@ -30,42 +29,29 @@ export interface Gambler {
   /** 0..5 for the little stat bars. */
   stats: { aggression: number; luck: number; chaos: number; difficulty: number };
   abilities: Ability[];
+  /** Id of the character's skill trees (see skill-trees.ts), if they have any. */
+  skillTree?: string;
   preview: Preview;
 }
 
 export const GAMBLERS: readonly Gambler[] = [
   {
-    id: 'rookie',
-    name: 'The Rookie',
-    title: 'Fresh Meat',
-    color: '#d3ad5e',
-    locked: false,
-    description:
-      'Nobody at this table knows your name yet. No tricks up your sleeve, no reputation to protect: just your read, your nerve and whatever you pick up along the way.',
-    stats: { aggression: 2, luck: 3, chaos: 1, difficulty: 1 },
-    abilities: [
-      { slot: 'Passive', name: 'Beginner\u2019s Luck', text: 'Nothing special. Every perk and item you find on a run is yours to combine.' },
-      { slot: 'Ability', name: 'Keep Your Head Down', text: 'Plain old poker: check, call, raise, fold and go all-in.' },
-      { slot: 'Branch', name: 'Skill tree', text: 'Coming soon.' },
-    ],
-    preview: { kind: 'rookie' },
-  },
-  {
     id: 'hustler',
     name: 'The Hustler',
     title: 'Smooth Operator',
-    color: '#c9a24a',
-    locked: true,
-    unlock: 'Win a tournament without going to showdown in the final hand.',
-    description: 'Reads people like a menu. Bluffs, cons and talks the table into folding.',
-    stats: { aggression: 3, luck: 2, chaos: 2, difficulty: 3 },
+    color: '#a86ad6',
+    locked: false,
+    description:
+      'Purple pinstripes, gold chains and three aces he definitely didn\u2019t get from this deck. The Hustler reads people like a menu, then talks, bluffs or cheats them out of their chips.',
+    stats: { aggression: 3, luck: 2, chaos: 3, difficulty: 2 },
     abilities: [
-      { slot: 'Ability', name: 'Read', text: 'Once a hand, see whether an opponent is weak, medium or strong.' },
-      { slot: 'Branch', name: 'Con Artist', text: 'Bluffing.' },
-      { slot: 'Branch', name: 'Card Mechanic', text: 'Cheating.' },
-      { slot: 'Branch', name: 'Smooth Talker', text: 'Manipulating the other players.' },
+      { slot: 'Action skill', name: 'Read', text: 'Once a hand, see whether an opponent is holding something weak, medium or strong.' },
+      { slot: 'Tree', name: 'Con Artist', text: 'Bluff the table into folding, and make them pay for it.' },
+      { slot: 'Tree', name: 'Card Mechanic', text: 'Aces up your sleeve, marked cards and a deck that does what you tell it.' },
+      { slot: 'Tree', name: 'Smooth Talker', text: 'Taunt, bribe and turn the other players into your puppets.' },
     ],
-    preview: { kind: 'mystery' },
+    skillTree: 'hustler',
+    preview: { kind: 'model', url: 'assets/hustler.glb' },
   },
   {
     id: 'degenerate',
@@ -186,7 +172,7 @@ export function loadSelectedGambler(): string {
   } catch {
     /* storage can be blocked; fall back to the default */
   }
-  return 'rookie';
+  return 'hustler';
 }
 
 export function saveSelectedGambler(id: string): void {

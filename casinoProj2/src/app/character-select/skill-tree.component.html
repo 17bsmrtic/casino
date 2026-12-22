@@ -1,0 +1,127 @@
+@let d = data();
+<main class="skills" [style.--hero]="gambler().color">
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="top">
+    <a class="back" routerLink="/characters"><span aria-hidden="true">&larr;</span> Back</a>
+    <div class="who">
+      <p class="sub">{{ gambler().title }}</p>
+      <h1>{{ gambler().name }} <span>&mdash; Skills</span></h1>
+    </div>
+
+    <div class="action" [title]="d.actionSkill.text">
+      <span class="action-icon" [innerHTML]="icon(d.actionSkill.icon)"></span>
+      <div>
+        <p class="label">Action skill</p>
+        <p class="action-name">{{ d.actionSkill.name }}</p>
+        <p class="action-text">{{ d.actionSkill.text }}</p>
+      </div>
+    </div>
+
+    <div class="points" [class.none]="left() === 0">
+      <span class="num">{{ left() }}</span>
+      <span class="label">Skill points</span>
+    </div>
+  </header>
+
+  <section class="trees">
+    @for (tree of d.trees; track tree.id; let ti = $index) {
+      <article class="tree" [style.--tree]="tree.color" [class.right]="ti === d.trees.length - 1">
+        <header class="tree-head">
+          <span class="tree-icon" [innerHTML]="icon(tree.icon)"></span>
+          <div>
+            <h2>{{ tree.name }}</h2>
+            <p>{{ tree.tagline }}</p>
+          </div>
+          <span class="tree-pts">{{ points(tree) }}</span>
+        </header>
+
+        <div class="tree-body">
+          <!-- progress down the tree, notched every 5 points -->
+          <div class="rail" aria-hidden="true">
+            <div class="rail-fill" [style.height.%]="fill(tree) * 100"></div>
+            @for (t of tiers; track t) {
+              @if (t > 1) {
+                <span class="notch" [class.on]="open(tree, t)" [style.top.%]="((t - 1) / (tiers.length - 1)) * 100"></span>
+              }
+            }
+          </div>
+
+          <div class="grid">
+            @for (t of tiers; track t) {
+              <div class="tier" [class.locked]="!open(tree, t)" [class.cap]="t === tiers.length">
+                @for (c of cols; track c) {
+                  @let s = skillAt(tree, t, c);
+                  @if (s) {
+                    <div class="slot">
+                      <button
+                        type="button"
+                        class="skill"
+                        [class.capstone]="s.capstone"
+                        [class.taken]="rank(s) > 0"
+                        [class.maxed]="rank(s) === s.maxRank"
+                        [class.addable]="canAdd(tree, s)"
+                        [attr.aria-label]="s.name + ', rank ' + rank(s) + ' of ' + s.maxRank"
+                        (click)="click(tree, s, $event)"
+                        (contextmenu)="remove(tree, s, $event)"
+                        (mouseenter)="hover.set({ tree: tree, skill: s })"
+                        (mouseleave)="hover.set(null)"
+                        (focus)="hover.set({ tree: tree, skill: s })"
+                        (blur)="hover.set(null)"
+                      >
+                        <span class="glyph" [innerHTML]="icon(s.icon)"></span>
+                        @if (!open(tree, t)) {
+                          <span class="lockmark" aria-hidden="true"></span>
+                        }
+                      </button>
+                      <span class="rank">{{ rank(s) }}/{{ s.maxRank }}</span>
+
+                      @if (hover()?.skill === s) {
+                        <div class="tip" role="tooltip">
+                          <p class="tip-name">{{ s.name }}</p>
+                          <p class="tip-meta">
+                            {{ tree.name }} &middot; Tier {{ s.tier }}
+                            @if (s.capstone) {
+                              &middot; <b>Capstone</b>
+                            }
+                          </p>
+                          @if (s.flavor) {
+                            <p class="tip-flavor">&ldquo;{{ s.flavor }}&rdquo;</p>
+                          }
+                          <p class="tip-text">{{ describe(s) }}</p>
+                          @if (current(s) || next(s)) {
+                            <dl class="tip-vals">
+                              @if (current(s)) {
+                                <div><dt>Current</dt><dd>{{ current(s) }}</dd></div>
+                              }
+                              @if (next(s)) {
+                                <div><dt>Next rank</dt><dd>{{ next(s) }}</dd></div>
+                              }
+                            </dl>
+                          }
+                          @if (!open(tree, s.tier)) {
+                            <p class="tip-lock">Spend {{ needs(tree, s.tier) }} more point{{ needs(tree, s.tier) === 1 ? '' : 's' }} in {{ tree.name }} to unlock</p>
+                          }
+                        </div>
+                      }
+                    </div>
+                  } @else {
+                    <div class="slot empty" aria-hidden="true"></div>
+                  }
+                }
+              </div>
+            }
+          </div>
+        </div>
+
+        <button type="button" class="tree-reset" [disabled]="points(tree) === 0" (click)="resetTree(tree)">Reset tree</button>
+      </article>
+    }
+  </section>
+
+  <footer class="bottom">
+    <p class="hint">Click to add a point &bull; Right-click or Shift-click to take one back &bull; Every {{ perTier }} points open the next tier</p>
+    <p class="note">Plan only for now: skill points will be earned by winning tables on a run.</p>
+    <button type="button" class="reset-all" (click)="resetAll()">Reset all</button>
+  </footer>
+</main>

@@ -10,6 +10,12 @@ export const routes: Routes = [
       import('./character-select/character-select.component').then((m) => m.CharacterSelectComponent),
   },
   {
+    path: 'characters/:id/skills',
+    title: 'Skill trees',
+    loadComponent: () =>
+      import('./character-select/skill-tree.component').then((m) => m.SkillTreeComponent),
+  },
+  {
     path: 'casino-floor',
     title: 'Casino floor',
     loadComponent: () =>

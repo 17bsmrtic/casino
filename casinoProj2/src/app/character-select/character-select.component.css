@@ -380,6 +380,30 @@
   color: rgba(239, 232, 216, 0.78);
 }
 
+/* link to the Borderlands-style skill trees */
+.trees-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 1.2rem;
+  padding: 0.65em 1em 0.6em;
+  font: 400 1.35rem / 1 var(--display);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: var(--accent);
+  text-decoration: none;
+  clip-path: polygon(0.5em 0, 100% 0, 100% calc(100% - 0.5em), calc(100% - 0.5em) 100%, 0 100%, 0 0.5em);
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+.trees-link:hover,
+.trees-link:focus-visible {
+  filter: brightness(1.15);
+  transform: translateX(3px);
+  outline: none;
+}
+
 /* ---------- bottom bar ---------- */
 .bottom {
   grid-area: bottom;
