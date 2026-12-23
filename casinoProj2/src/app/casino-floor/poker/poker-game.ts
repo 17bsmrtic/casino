@@ -129,6 +129,8 @@ export const SKIP_THINK_MS = 90;
 export const SKIP_STREET_MS = 140;
 export const SKIP_RESULT_MS = 1500;
 export const SKIP_RESULT_UNCONTESTED_MS = 800;
+/** An AI's thinking pause with instant AI turns on (0 = acts on the next tick). */
+export const INSTANT_THINK_MS = 0;
 
 interface KillPlan {
   victim: SeatId;
@@ -199,6 +201,8 @@ export class PokerGame implements IPokerGame {
   private fastForward = true;
   /** The human folded in the current hand. */
   private humanFolded = false;
+  /** Instant AI turns are switched on (setInstantAi). */
+  private instantAi = false;
 
   constructor(private events: PokerEvents, private ais: Record<AISeatId, PokerAI>, options?: Partial<PokerOptions>) {
     this.o = { ...defaultOptions(), ...(options ?? {}) };
@@ -296,6 +300,10 @@ export class PokerGame implements IPokerGame {
     this.proceed();
   }
 
+  setInstantAi(on: boolean): void {
+    this.instantAi = on;
+  }
+
   setFastForward(on: boolean): void {
     if (this.fastForward === on) return;
     this.fastForward = on;
@@ -346,6 +354,7 @@ export class PokerGame implements IPokerGame {
   private thinkDelay(): number {
     const j = 1 + (this.o.rng() * 2 - 1) * 0.1;
     // the jitter draw happens either way, so the AI's random choices do not depend on the fast-forward switch
+    if (this.instantAi) return INSTANT_THINK_MS;
     return this.skipping() ? SKIP_THINK_MS : Math.max(0, this.o.thinkMs * j);
   }
 

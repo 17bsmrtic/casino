@@ -397,6 +397,8 @@ export interface IPokerGame {
    * result is shown briefly, so the next hand of the human comes quickly. Shots and eliminations still play at normal speed.
    */
   setFastForward(on: boolean): void;
+  /** Instant AI turns (off by default): the AIs act with (almost) no thinking pause, in every hand. */
+  setInstantAi(on: boolean): void;
   /**
    * The human leaves the tournament and the table: a hand in progress is folded, the buy-in is forfeit (no prize, no events except a snapshot).
    * Always returns 0 (kept for the old cash-out call sites). Safe in every phase, including 'finished' and 'away'.

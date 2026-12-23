@@ -137,6 +137,11 @@
             <span class="ff-track" aria-hidden="true"><span class="ff-knob"></span></span>
             <span class="ff-label">Skip hands I fold</span>
           </label>
+          <label class="ff" [class.on]="instantAi()" title="The other players act straight away, with no thinking pause">
+            <input type="checkbox" role="switch" [checked]="instantAi()" (change)="setInstantAi($any($event.target).checked)" />
+            <span class="ff-track" aria-hidden="true"><span class="ff-knob"></span></span>
+            <span class="ff-label">Instant AI turns</span>
+          </label>
           @if (skipping()) {
             <p class="ff-active" role="status">Fast-forwarding<span aria-hidden="true"> &#9193;</span></p>
           }

@@ -207,6 +207,8 @@ export class CasinoFloorScene {
   private paused = false;
   /** Fast-forward after folding (the HUD switch); handed to every new game. */
   private fastForward = true;
+  /** Instant AI turns (the HUD switch); handed to every new game. */
+  private instantAi = false;
   /** The game says the rest of this hand is being skipped: the table's animations run SKIP_VIEW_SPEED times faster. */
   private skipping = false;
   private station: 'blackjack' | 'fruit' | null = null;
@@ -442,6 +444,12 @@ export class CasinoFloorScene {
     if (!on) this.skipping = false;
   }
 
+  /** The HUD's "instant AI turns" switch. */
+  pokerSetInstantAi(on: boolean): void {
+    this.instantAi = on;
+    this.game?.setInstantAi(on);
+  }
+
   /** What a tournament costs (the caller takes it out of the wallet before pokerSitDown()). */
   pokerEntryFee(): number {
     return this.game?.entryFee ?? ENTRY_FEE;
@@ -624,6 +632,7 @@ export class CasinoFloorScene {
     this.resetTable();
     this.game = createPokerGame(events);
     this.game.setFastForward(this.fastForward);
+    this.game.setInstantAi(this.instantAi);
     this.skipping = false;
   }
 

@@ -84,12 +84,23 @@ const faceOf = (c: Card): CardFace => ({
 const clampTo = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 const FAST_FORWARD_KEY = 'chaosCasino.skipFolded';
+const INSTANT_AI_KEY = 'chaosCasino.instantAi';
 
-function loadFastForward(): boolean {
+/** A remembered on/off setting ('1' / '0' in localStorage; `fallback` when unset or storage is blocked). */
+function loadFlag(key: string, fallback: boolean): boolean {
   try {
-    return localStorage.getItem(FAST_FORWARD_KEY) !== '0';
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === '1';
   } catch {
-    return true;
+    return fallback;
+  }
+}
+
+function saveFlag(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? '1' : '0');
+  } catch {
+    /* storage blocked: the switch still works for this visit */
   }
 }
 
@@ -147,7 +158,9 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly snap = signal<PokerSnapshot | null>(null);
   protected readonly log = signal<LogLine[]>([]);
   /** "Skip hands I fold": once you fold, the rest of the hand is fast-forwarded to your next one. On by default; remembered. */
-  protected readonly fastForward = signal(loadFastForward());
+  protected readonly fastForward = signal(loadFlag(FAST_FORWARD_KEY, true));
+  /** "Instant AI turns": the AIs act with no thinking pause. Off by default; remembered. */
+  protected readonly instantAi = signal(loadFlag(INSTANT_AI_KEY, false));
   /** The hand you folded is being fast-forwarded right now. */
   protected readonly skipping = computed(() => this.snap()?.skipping === true);
   /** Wallet cost of one tournament (the scene reports the game's value once seated). */
@@ -361,6 +374,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
         });
         this.scene.setChips(this.wallet.bankroll());
         this.scene.pokerSetFastForward(this.fastForward());
+        this.scene.pokerSetInstantAi(this.instantAi());
         this.resizeObserver = new ResizeObserver(() =>
           this.scene?.resize(stage.clientWidth, stage.clientHeight),
         );
@@ -556,12 +570,14 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   /** Puts the X-Ray Glasses on: the HUD shows the peeked cards (from the snapshot); the log notes it, privately. */
   protected setFastForward(on: boolean): void {
     this.fastForward.set(on);
-    try {
-      localStorage.setItem(FAST_FORWARD_KEY, on ? '1' : '0');
-    } catch {
-      /* storage blocked: the switch still works for this visit */
-    }
+    saveFlag(FAST_FORWARD_KEY, on);
     this.scene?.pokerSetFastForward(on);
+  }
+
+  protected setInstantAi(on: boolean): void {
+    this.instantAi.set(on);
+    saveFlag(INSTANT_AI_KEY, on);
+    this.scene?.pokerSetInstantAi(on);
   }
 
   protected useXray(): void {

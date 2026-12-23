@@ -464,12 +464,12 @@ button.btn {
   border-left-color: #6fd08c;
 }
 
-/* "skip hands I fold" switch under the hand history */
+/* "skip hands I fold" / "instant AI turns" switches under the hand history */
 .ff {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  margin-top: 0.45rem;
+  margin-top: 0.3rem;
   padding: 0.3rem 0.55rem;
   border-radius: 0.35rem;
   background: rgba(18, 7, 9, 0.72);
