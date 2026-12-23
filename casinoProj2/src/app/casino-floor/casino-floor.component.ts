@@ -125,10 +125,15 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly locked = signal(false);
   /** The game open on top of the floor (blackjack / fruit wheel), or null. */
   protected readonly inventoryOpen = signal(false);
-  /** What the player owns. For now everybody starts with a Body Armor. */
-  protected readonly ownedItems = signal<readonly (ItemDef | null)[]>([BODY_ARMOR, XRAY_GLASSES]);
+  /** What the player has equipped (empty for now: see `stash`). */
+  protected readonly ownedItems = signal<readonly (ItemDef | null)[]>([]);
   /** Perks in the Perks column are equipped: they work at every tournament you sit down at. */
-  protected readonly ownedPerks = signal<readonly (ItemDef | null)[]>([AVOIDANCE]);
+  protected readonly ownedPerks = signal<readonly (ItemDef | null)[]>([]);
+  /**
+   * Put away for now (focus on the skill trees): nothing is equipped. To equip them again, move them back into the lists above:
+   * items [BODY_ARMOR, XRAY_GLASSES], perks [AVOIDANCE].
+   */
+  protected readonly stash: { items: readonly ItemDef[]; perks: readonly ItemDef[] } = { items: [BODY_ARMOR, XRAY_GLASSES], perks: [AVOIDANCE] };
   protected readonly noSlots: readonly (ItemDef | null)[] = [];
   /** Ids of owned items that are broken right now (the armor after it stopped a bullet, until the next tournament). */
   protected readonly brokenIds = computed(() => (this.snap()?.armor === 'broken' ? [BODY_ARMOR.id] : []));
