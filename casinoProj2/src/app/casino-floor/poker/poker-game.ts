@@ -124,6 +124,12 @@ export const FOX_BAD_HAND = 0.62;
 /** The game waits this long after the swap so the player can see the new card before the betting starts. */
 export const FOX_SWAP_MS = 2600;
 
+/** Fast-forward after the human folded: an AI's decision, the pause between streets, the result of the hand (contested / uncontested). */
+export const SKIP_THINK_MS = 90;
+export const SKIP_STREET_MS = 140;
+export const SKIP_RESULT_MS = 1500;
+export const SKIP_RESULT_UNCONTESTED_MS = 800;
+
 interface KillPlan {
   victim: SeatId;
   kind: 'bar' | 'desperation';
@@ -189,6 +195,10 @@ export class PokerGame implements IPokerGame {
   private blockedPlan: KillPlan | null = null;
   /** How many times the Fox has stolen a card in this tournament. */
   private foxSwaps = 0;
+  /** Fast-forward after folding is switched on (setFastForward). */
+  private fastForward = true;
+  /** The human folded in the current hand. */
+  private humanFolded = false;
 
   constructor(private events: PokerEvents, private ais: Record<AISeatId, PokerAI>, options?: Partial<PokerOptions>) {
     this.o = { ...defaultOptions(), ...(options ?? {}) };
@@ -282,7 +292,20 @@ export class PokerGame implements IPokerGame {
     if (this.disposed || this.phase !== 'betting' || !this.engine || this.engine.toAct !== 'player') return;
     const legal = this.engine.legalActions('player');
     this.act('player', action, legal.isOpeningBet);
+    if (this.engine.has('player') && this.engine.seatView('player').folded) this.humanFolded = true;
     this.proceed();
+  }
+
+  setFastForward(on: boolean): void {
+    if (this.fastForward === on) return;
+    this.fastForward = on;
+    if (!this.disposed && this.phase !== 'away') this.emitSnapshot();
+  }
+
+  /** The rest of this hand plays out at speed: the human folded and fast-forward is on. */
+  private skipping(): boolean {
+    // only the betting and the result: a shot (phase 'shooting') and eliminations keep their normal pace
+    return this.fastForward && this.humanFolded && this.handLive && (this.phase === 'betting' || this.phase === 'showdown');
   }
 
   /** Leaving the table = quitting the tournament. Always returns 0 (no prize, nothing is paid back). */
@@ -322,7 +345,8 @@ export class PokerGame implements IPokerGame {
   }
   private thinkDelay(): number {
     const j = 1 + (this.o.rng() * 2 - 1) * 0.1;
-    return Math.max(0, this.o.thinkMs * j);
+    // the jitter draw happens either way, so the AI's random choices do not depend on the fast-forward switch
+    return this.skipping() ? SKIP_THINK_MS : Math.max(0, this.o.thinkMs * j);
   }
 
   /* ------------------------------ blind clock ------------------------------ */
@@ -436,6 +460,7 @@ export class PokerGame implements IPokerGame {
     this.engine = new HandEngine(players.map(s => ({ seat: s, stack: this.stacks[s] })), this.button, this.o.rng, deck, { small: lv.small, big: lv.big });
     this.engine.start();
     this.handLive = true;
+    this.humanFolded = false;
     this.phase = 'dealing';
     this.message = 'Dealing...';
     if (newLevel) {
@@ -488,7 +513,7 @@ export class PokerGame implements IPokerGame {
     if (who === null) {
       this.thinking = null;
       this.message = eng.street === 'river' ? 'Showdown...' : 'Next card...';
-      this.later(this.o.streetMs, () => this.advanceStreet());
+      this.later(this.skipping() ? SKIP_STREET_MS : this.o.streetMs, () => this.advanceStreet());
       this.emitSnapshot();
       return;
     }
@@ -660,7 +685,11 @@ export class PokerGame implements IPokerGame {
     if (!res.uncontested) this.events.dealer('Showdown');
     this.events.handComplete(res.winners.map(w => ({ seat: w.seat, won: w.won })), res.showdown.map(s => ({ ...s })));
     this.events.dealer(this.dealerResultLine(res.winners, res.uncontested));
-    this.later(res.uncontested ? Math.min(this.o.showdownMs, Math.round(this.o.showdownMs * 0.4)) : this.o.showdownMs, () => this.afterHand());
+    const skip = this.skipping();
+    const resultMs = res.uncontested
+      ? Math.min(this.o.showdownMs, Math.round(this.o.showdownMs * 0.4), skip ? SKIP_RESULT_UNCONTESTED_MS : Infinity)
+      : Math.min(this.o.showdownMs, skip ? SKIP_RESULT_MS : Infinity);
+    this.later(resultMs, () => this.afterHand());
     this.emitSnapshot();
   }
 
@@ -1014,6 +1043,7 @@ export class PokerGame implements IPokerGame {
       tiltBerserk: this.isBerserk(),
       armor: this.armor,
       xray: this.xrayState(),
+      skipping: this.skipping(),
       tournament: tstate,
     };
   }

@@ -291,6 +291,8 @@ export interface PokerSnapshot {
   armor: 'none' | 'ready' | 'broken';
   /** The human's X-Ray Glasses (item). */
   xray: XRayState;
+  /** The human folded this hand and fast-forward is on: the rest of the hand plays out at speed (the view speeds its animations up too). */
+  skipping: boolean;
   tournament: TournamentState;
 }
 
@@ -390,6 +392,11 @@ export interface IPokerGame {
   useXray(): SeatId | null;
   /** Only valid while snapshot.toAct === 'player'. Illegal actions are repaired (e.g. a short raise becomes a call). */
   playerAct(action: PlayerAction): void;
+  /**
+   * Fast-forward after folding (on by default): once the human has folded, the AIs act at once, streets follow without pauses and the
+   * result is shown briefly, so the next hand of the human comes quickly. Shots and eliminations still play at normal speed.
+   */
+  setFastForward(on: boolean): void;
   /**
    * The human leaves the tournament and the table: a hand in progress is folded, the buy-in is forfeit (no prize, no events except a snapshot).
    * Always returns 0 (kept for the old cash-out call sites). Safe in every phase, including 'finished' and 'away'.

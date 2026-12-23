@@ -83,6 +83,16 @@ const faceOf = (c: Card): CardFace => ({
 
 const clampTo = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
+const FAST_FORWARD_KEY = 'chaosCasino.skipFolded';
+
+function loadFastForward(): boolean {
+  try {
+    return localStorage.getItem(FAST_FORWARD_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 @Component({
   selector: 'app-casino-floor',
   standalone: true,
@@ -136,6 +146,10 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly pokerStage = signal<PokerStage>('off');
   protected readonly snap = signal<PokerSnapshot | null>(null);
   protected readonly log = signal<LogLine[]>([]);
+  /** "Skip hands I fold": once you fold, the rest of the hand is fast-forwarded to your next one. On by default; remembered. */
+  protected readonly fastForward = signal(loadFastForward());
+  /** The hand you folded is being fast-forwarded right now. */
+  protected readonly skipping = computed(() => this.snap()?.skipping === true);
   /** Wallet cost of one tournament (the scene reports the game's value once seated). */
   protected readonly entryFee = signal(ENTRY_FEE);
   /** The leave confirmation is open. */
@@ -346,6 +360,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
           },
         });
         this.scene.setChips(this.wallet.bankroll());
+        this.scene.pokerSetFastForward(this.fastForward());
         this.resizeObserver = new ResizeObserver(() =>
           this.scene?.resize(stage.clientWidth, stage.clientHeight),
         );
@@ -539,6 +554,16 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   }
 
   /** Puts the X-Ray Glasses on: the HUD shows the peeked cards (from the snapshot); the log notes it, privately. */
+  protected setFastForward(on: boolean): void {
+    this.fastForward.set(on);
+    try {
+      localStorage.setItem(FAST_FORWARD_KEY, on ? '1' : '0');
+    } catch {
+      /* storage blocked: the switch still works for this visit */
+    }
+    this.scene?.pokerSetFastForward(on);
+  }
+
   protected useXray(): void {
     const scene = this.scene;
     if (!scene || !this.canXray()) return;

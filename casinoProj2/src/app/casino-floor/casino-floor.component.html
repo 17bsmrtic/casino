@@ -131,6 +131,16 @@
             </li>
           }
         </ul>
+        @if (tournament()) {
+          <label class="ff" [class.on]="fastForward()" title="When you fold, skip straight to your next hand">
+            <input type="checkbox" role="switch" [checked]="fastForward()" (change)="setFastForward($any($event.target).checked)" />
+            <span class="ff-track" aria-hidden="true"><span class="ff-knob"></span></span>
+            <span class="ff-label">Skip hands I fold</span>
+          </label>
+          @if (skipping()) {
+            <p class="ff-active" role="status">Fast-forwarding<span aria-hidden="true"> &#9193;</span></p>
+          }
+        }
       </aside>
     </div>
 

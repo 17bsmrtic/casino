@@ -464,6 +464,90 @@ button.btn {
   border-left-color: #6fd08c;
 }
 
+/* "skip hands I fold" switch under the hand history */
+.ff {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 0.35rem;
+  background: rgba(18, 7, 9, 0.72);
+  font-size: 0.78rem;
+  color: rgba(250, 246, 236, 0.85);
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.ff input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.ff-track {
+  position: relative;
+  flex: none;
+  width: 2rem;
+  height: 1.05rem;
+  border-radius: 999px;
+  background: rgba(250, 246, 236, 0.18);
+  border: 1px solid rgba(250, 246, 236, 0.25);
+  transition: background 0.15s ease;
+}
+
+.ff-knob {
+  position: absolute;
+  top: 0.1rem;
+  left: 0.1rem;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--ivory, #faf6ec);
+  transition: transform 0.15s ease;
+}
+
+.ff.on .ff-track {
+  background: var(--brass);
+  border-color: var(--brass);
+}
+
+.ff.on .ff-knob {
+  transform: translateX(0.95rem);
+}
+
+.ff:has(input:focus-visible) {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
+.ff-active {
+  margin: 0.3rem 0 0;
+  padding: 0.2rem 0.55rem;
+  border-left: 3px solid #6fd0d0;
+  border-radius: 0.25rem;
+  background: rgba(18, 7, 9, 0.62);
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+  color: #bff2f2;
+  animation: ff-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes ff-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ff-active {
+    animation: none;
+  }
+}
+
 /* your cards, stack and the action bar */
 .player-hud {
   position: absolute;

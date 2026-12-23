@@ -59,6 +59,8 @@ export type FloorTarget = 'blackjack' | 'fruit' | 'poker';
 /*  World constants (metres; the floor is y = 0)                              */
 /* -------------------------------------------------------------------------- */
 
+/** How much faster the table animates while a folded hand is fast-forwarded. */
+const SKIP_VIEW_SPEED = 8;
 const EYE_HEIGHT = 1.65;
 const PLAYER_RADIUS = 0.35;
 const WALK_SPEED = 3.2;
@@ -203,6 +205,10 @@ export class CasinoFloorScene {
   private target: FloorTarget | null = null;
   /** True while a game (blackjack / fruit wheel) is open on top of the floor: the world stops moving and drawing. */
   private paused = false;
+  /** Fast-forward after folding (the HUD switch); handed to every new game. */
+  private fastForward = true;
+  /** The game says the rest of this hand is being skipped: the table's animations run SKIP_VIEW_SPEED times faster. */
+  private skipping = false;
   private station: 'blackjack' | 'fruit' | null = null;
   private fruit?: FruitStation;
 
@@ -429,6 +435,13 @@ export class CasinoFloorScene {
     return this.seated;
   }
 
+  /** The HUD's "skip hands I fold" switch. */
+  pokerSetFastForward(on: boolean): void {
+    this.fastForward = on;
+    this.game?.setFastForward(on);
+    if (!on) this.skipping = false;
+  }
+
   /** What a tournament costs (the caller takes it out of the wallet before pokerSitDown()). */
   pokerEntryFee(): number {
     return this.game?.entryFee ?? ENTRY_FEE;
@@ -529,6 +542,7 @@ export class CasinoFloorScene {
     const events: PokerEvents = {
       snapshot: (s) => {
         if (!live()) return;
+        this.skipping = s.skipping === true;
         // the monster's rage (a busted monster has none), berserk heads-up, who he glares at
         if (!this.tiltOut) {
           this.tilt?.setBerserk(s.tiltBerserk);
@@ -609,6 +623,8 @@ export class CasinoFloorScene {
     // everybody (dead or not) starts the session alive on their chair
     this.resetTable();
     this.game = createPokerGame(events);
+    this.game.setFastForward(this.fastForward);
+    this.skipping = false;
   }
 
   /**
@@ -1068,15 +1084,17 @@ export class CasinoFloorScene {
     if (this.paused) return;
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.time += dt;
+    // while a folded hand is fast-forwarded, the table (cards, chips, gestures, bubbles) plays at speed too
+    const tableDt = this.skipping ? dt * SKIP_VIEW_SPEED : dt;
     // before the deaths: when Allan's death / exit starts this frame, its pose wins
-    this.allan?.update(dt, this.deaths.busy('allan'));
+    this.allan?.update(tableDt, this.deaths.busy('allan'));
     this.stepKill(dt);
     this.stepPlayer(dt);
     this.deaths.applyCamera(this.camera);
     this.stepDeathFx();
     this.stepDealer(dt);
     this.stepProps();
-    this.pokerView?.update(dt);
+    this.pokerView?.update(tableDt);
     this.pokerClock?.update(dt);
     this.stepVip(dt);
     this.renderer.render(this.scene, this.camera);
