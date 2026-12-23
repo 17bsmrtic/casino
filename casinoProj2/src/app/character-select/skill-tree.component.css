@@ -47,6 +47,7 @@
 }
 
 .back {
+  cursor: pointer;
   font: 400 1.15rem / 1 var(--display);
   letter-spacing: 0.2em;
   text-transform: uppercase;

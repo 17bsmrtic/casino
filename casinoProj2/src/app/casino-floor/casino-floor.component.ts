@@ -13,7 +13,7 @@ import {
   signal,
 } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { BlackjackService, START_BANKROLL } from '../blackjack/blackjack.service';
 import { Blackjack3dComponent } from '../blackjack-3d/blackjack-3d.component';
 import { FruitWheelComponent } from '../fruit-wheel/fruit-wheel.component';
@@ -40,6 +40,8 @@ import {
 import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tournament-dialogs.component';
 import { LoadingService } from '../shared/loading.service';
 import { InventoryComponent } from './inventory.component';
+import { GAMBLERS, loadSelectedGambler } from '../character-select/characters';
+import { SkillTreeComponent } from '../character-select/skill-tree.component';
 import { AVOIDANCE, BODY_ARMOR, ItemDef, XRAY_GLASSES } from './items';
 import { TournamentHudComponent } from './poker/tournament-hud.component';
 import { ordinal } from './poker/tournament-util';
@@ -107,13 +109,14 @@ function saveFlag(key: string, on: boolean): void {
 @Component({
   selector: 'app-casino-floor',
   standalone: true,
-  imports: [RouterLink, DecimalPipe, Blackjack3dComponent, FruitWheelComponent, TournamentHudComponent, TournamentDialogsComponent, InventoryComponent],
+  imports: [RouterLink, DecimalPipe, Blackjack3dComponent, FruitWheelComponent, TournamentHudComponent, TournamentDialogsComponent, InventoryComponent, SkillTreeComponent],
   templateUrl: './casino-floor.component.html',
   styleUrl: './casino-floor.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   private readonly zone = inject(NgZone);
+  private readonly router = inject(Router);
   private readonly loadingScreen = inject(LoadingService);
   protected readonly wallet = inject(BlackjackService);
 
@@ -166,6 +169,37 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly fastForward = signal(loadFlag(FAST_FORWARD_KEY, true));
   /** "Instant AI turns": the AIs act with no thinking pause. Off by default; remembered. */
   protected readonly instantAi = signal(loadFlag(INSTANT_AI_KEY, false));
+  /* ---- the chosen character, the pause menu ---- */
+
+  /** Who you play (chosen on the character select). */
+  protected readonly gambler = GAMBLERS.find((g) => g.id === loadSelectedGambler()) ?? GAMBLERS[0];
+  /** The Hustler brings Read and Swagger to the table. */
+  protected readonly isHustler = this.gambler.id === 'hustler';
+  /** Pause menu (Esc): the world and the tournament are frozen while it is open. */
+  protected readonly pauseOpen = signal(false);
+  protected readonly optionsOpen = signal(false);
+  protected readonly skillTreeOpen = signal(false);
+  protected readonly quitConfirm = signal(false);
+
+  /* ---- Read and Swagger ---- */
+
+  /** The Read target picker is open. */
+  protected readonly readOpen = signal(false);
+  protected readonly read = computed(() => this.snap()?.read ?? null);
+  protected readonly canRead = computed(
+    () => this.pokerStage() === 'play' && this.read()?.canUse === true && !this.dialogOpen() && !this.pauseOpen(),
+  );
+  /** What Read showed this hand: "The Fox" + strength. */
+  protected readonly readResult = computed(() => {
+    const r = this.read();
+    return r && r.seat && r.strength ? { name: SEAT_NAME[r.seat], strength: r.strength } : null;
+  });
+  protected readonly readTargets = computed(() => (this.read()?.targets ?? []).map((seat) => ({ seat, name: SEAT_NAME[seat] })));
+  protected readonly swagger = computed(() => this.snap()?.swagger ?? null);
+  /** "+10" / "-15" floating over the Swagger meter for a moment. */
+  protected readonly swaggerPop = signal<{ text: string; up: boolean; id: number } | null>(null);
+  private swaggerPopTimer: ReturnType<typeof setTimeout> | null = null;
+
   /** The hand you folded is being fast-forwarded right now. */
   protected readonly skipping = computed(() => this.snap()?.skipping === true);
   /** Wallet cost of one tournament (the scene reports the game's value once seated). */
@@ -327,8 +361,8 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
               if (locked) {
                 this.showHelp.set(false);
                 this.inventoryOpen.set(false);
-              } else if (released && !this.seated() && !this.dialogOpen() && !this.activeGame()) {
-                this.openInventory();
+              } else if (released && !this.seated() && !this.dialogOpen() && !this.activeGame() && !this.inventoryOpen()) {
+                this.openPause();
               }
             }),
           onDeathFx: (v) => this.zone.run(() => this.deathFx.set(v)),
@@ -375,6 +409,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
                 this.pushLog('result', SEAT_NAME[thief], `steals your ${t.rank}${t.suit} and slips you his ${g.rank}${g.suit}!`, [g]);
               }),
             playerKilled: () => this.zone.run(() => this.onPlayerKilled()),
+            swagger: (level, delta, reason) => this.zone.run(() => this.onSwagger(level, delta, reason)),
           },
         });
         this.scene.setChips(this.wallet.bankroll());
@@ -401,6 +436,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     if (this.swapHoldTimer) clearTimeout(this.swapHoldTimer);
     if (this.respawnTimer) clearTimeout(this.respawnTimer);
     if (this.bannerTimer) clearTimeout(this.bannerTimer);
+    if (this.swaggerPopTimer) clearTimeout(this.swaggerPopTimer);
     // leaving the page mid-tournament forfeits the entry: nothing goes back to the wallet
     this.scene?.pokerCashOut();
     this.scene?.dispose();
@@ -423,14 +459,20 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected onKey(event: KeyboardEvent): void {
     if (this.activeGame()) return; // the open game handles its own keys (Escape stands up)
     if (event.code === 'Escape') {
-      // Esc closes the leave confirmation (= keep playing), then the inventory, otherwise it opens the inventory
+      // Esc backs out one layer at a time: leave confirmation, skill tree, options, inventory, quit question, the pause menu;
+      // with nothing open it pauses the game
       if (this.leaveConfirm()) this.leaveConfirm.set(false);
+      else if (this.skillTreeOpen()) this.skillTreeOpen.set(false);
+      else if (this.optionsOpen()) this.optionsOpen.set(false);
       else if (this.inventoryOpen()) this.inventoryOpen.set(false);
+      else if (this.quitConfirm()) this.quitConfirm.set(false);
+      else if (this.readOpen()) this.readOpen.set(false);
+      else if (this.pauseOpen()) this.resume();
       else if (this.dialogOpen()) return; // the entry dialog and the results have their own buttons
-      else this.openInventory();
+      else this.openPause();
       return;
     }
-    if (this.inventoryOpen()) return; // no hotkeys behind the inventory
+    if (this.pauseOpen() || this.inventoryOpen()) return; // no hotkeys behind the menus
     if (this.dialogOpen()) return; // no hotkeys behind a dialog
     const t = event.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
@@ -445,6 +487,8 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       this.raise();
     } else if (event.code === 'KeyX' && this.canXray()) {
       this.useXray();
+    } else if (event.code === 'KeyQ' && this.canRead()) {
+      this.readOpen.update((v) => !v);
     } else if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown'].includes(event.code)) {
       this.showHelp.set(false);
     }
@@ -499,7 +543,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       const armor = this.ownedItems().some((i) => i?.id === BODY_ARMOR.id);
       const avoidance = this.ownedPerks().some((i) => i?.id === AVOIDANCE.id);
       const xray = this.ownedItems().some((i) => i?.id === XRAY_GLASSES.id);
-      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray));
+      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray, this.isHustler));
     } catch (error) {
       console.error('The tournament could not start', error);
     }
@@ -583,6 +627,61 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.instantAi.set(on);
     saveFlag(INSTANT_AI_KEY, on);
     this.scene?.pokerSetInstantAi(on);
+  }
+
+  /* ---- pause menu ---- */
+
+  protected openPause(): void {
+    if (this.pauseOpen() || this.activeGame() || this.dialogOpen()) return;
+    this.showHelp.set(false);
+    this.readOpen.set(false);
+    this.pauseOpen.set(true);
+    this.scene?.setPaused(true);
+    this.scene?.pokerSetPaused(true);
+  }
+
+  protected resume(): void {
+    this.skillTreeOpen.set(false);
+    this.optionsOpen.set(false);
+    this.quitConfirm.set(false);
+    this.inventoryOpen.set(false);
+    this.pauseOpen.set(false);
+    this.scene?.pokerSetPaused(false);
+    this.scene?.setPaused(false);
+  }
+
+  protected openSkillTree(): void {
+    // the trees can't be changed at the table (in the chair)
+    if (this.seated()) return;
+    this.skillTreeOpen.set(true);
+  }
+
+  protected quit(): void {
+    // quitting from the table forfeits the tournament: ask first
+    if (this.pokerStage() === 'play' && !this.quitConfirm()) {
+      this.quitConfirm.set(true);
+      return;
+    }
+    this.quitConfirm.set(false);
+    void this.router.navigateByUrl('/');
+  }
+
+  /* ---- Read and Swagger ---- */
+
+  protected useRead(seat: SeatId): void {
+    const scene = this.scene;
+    this.readOpen.set(false);
+    if (!scene || !this.canRead()) return;
+    const got = scene.pokerUseRead(seat);
+    if (got) this.pushLog('result', 'You', `read ${SEAT_NAME[seat]}: ${got}`);
+  }
+
+  private onSwagger(_level: number, delta: number, reason: string): void {
+    const text = `${delta > 0 ? '+' : ''}${delta}`;
+    this.swaggerPop.set({ text, up: delta > 0, id: Date.now() });
+    if (this.swaggerPopTimer) clearTimeout(this.swaggerPopTimer);
+    this.swaggerPopTimer = setTimeout(() => this.zone.run(() => this.swaggerPop.set(null)), 1600);
+    this.pushLog('result', 'You', `${text} Swagger (${reason.toLowerCase()})`);
   }
 
   protected useXray(): void {

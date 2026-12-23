@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { GAMBLERS } from './characters';
@@ -37,11 +37,18 @@ interface Hover {
   styleUrl: './skill-tree.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class SkillTreeComponent {
+export class SkillTreeComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly sanitizer = inject(DomSanitizer);
 
-  private readonly id = signal(inject(ActivatedRoute).snapshot.paramMap.get('id') ?? 'hustler');
+  private readonly routeId = inject(ActivatedRoute).snapshot.paramMap.get('id');
+  /** Shown on top of another screen (the pause menu): Back closes it instead of navigating, Esc is left to the host. */
+  readonly embedded = input(false);
+  /** Whose trees (default: the route's id, else the Hustler). */
+  readonly characterId = input<string | null>(null);
+  /** Back was pressed while embedded. */
+  readonly closed = output<void>();
+  private readonly id = computed(() => this.characterId() ?? this.routeId ?? 'hustler');
 
   protected readonly tiers = Array.from({ length: TIERS }, (_, i) => i + 1);
   protected readonly cols = [0, 1, 2];
@@ -53,7 +60,7 @@ export class SkillTreeComponent {
   protected readonly left = computed(() => this.data().points - spent(this.data(), this.alloc()));
   private readonly iconCache = new Map<string, SafeHtml>();
 
-  constructor() {
+  ngOnInit(): void {
     this.alloc.set(sanitize(this.data(), loadAllocation(this.data().id)));
   }
 
@@ -157,7 +164,12 @@ export class SkillTreeComponent {
   }
 
   @HostListener('window:keydown.escape')
+  protected onEscape(): void {
+    if (!this.embedded()) this.back();
+  }
+
   protected back(): void {
-    void this.router.navigateByUrl('/characters');
+    if (this.embedded()) this.closed.emit();
+    else void this.router.navigateByUrl('/characters');
   }
 }

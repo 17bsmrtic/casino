@@ -1016,3 +1016,307 @@ button.btn {
     filter: none;
   }
 }
+
+/* ---------- the Hustler: Read and Swagger ---------- */
+.read-wrap {
+  position: relative;
+  align-self: center;
+}
+
+.read-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.75rem 0.45rem 0.55rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #f3e3ff;
+  background: linear-gradient(#3d2258, #261538);
+  border: 2px solid #a86ad6;
+  border-radius: 10px;
+  box-shadow: 0 0 14px #a86ad655;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.read-btn:hover,
+.read-btn:focus-visible,
+.read-btn.open {
+  background: linear-gradient(#53307a, #33204a);
+  outline: none;
+}
+
+.read-btn kbd {
+  font: inherit;
+  padding: 0 0.3em;
+  margin-right: 0.15em;
+  border: 1px solid #a86ad6;
+  border-radius: 4px;
+}
+
+.read-eye {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: #d8b4ff;
+}
+
+.read-pick {
+  position: absolute;
+  bottom: calc(100% + 0.4rem);
+  left: 0;
+  z-index: 5;
+  display: grid;
+  gap: 0.25rem;
+  min-width: 10rem;
+  padding: 0.4rem;
+  background: rgba(24, 12, 30, 0.96);
+  border: 2px solid #a86ad6;
+  border-radius: 10px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+
+.read-pick button {
+  padding: 0.4rem 0.6rem;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  color: var(--ivory);
+  background: rgba(168, 106, 214, 0.15);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.read-pick button:hover,
+.read-pick button:focus-visible {
+  background: rgba(168, 106, 214, 0.4);
+  border-color: #a86ad6;
+  outline: none;
+}
+
+.read-result {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  align-self: center;
+  padding: 0.4rem 0.75rem 0.4rem 0.55rem;
+  font-size: 0.85rem;
+  background: rgba(24, 12, 30, 0.9);
+  border: 2px solid #a86ad6;
+  border-radius: 10px;
+}
+
+.read-result strong {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.read-result.weak strong {
+  color: #8fd6a0;
+}
+
+.read-result.medium strong {
+  color: #f2c94c;
+}
+
+.read-result.strong strong {
+  color: #ff6b5b;
+}
+
+.swagger {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 6rem auto;
+  align-items: center;
+  gap: 0.45rem;
+  align-self: center;
+  padding: 0.35rem 0.6rem;
+  background: rgba(18, 7, 9, 0.75);
+  border: 1px solid rgba(242, 201, 76, 0.45);
+  border-radius: 8px;
+}
+
+.sw-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #f2c94c;
+}
+
+.sw-bar {
+  position: relative;
+  height: 0.55rem;
+  background: rgba(250, 246, 236, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.sw-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #a86ad6, #f2c94c);
+  border-radius: 999px;
+  transition: width 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.sw-num {
+  min-width: 1.6rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sw-pop {
+  position: absolute;
+  right: 0.4rem;
+  bottom: 100%;
+  font-weight: 800;
+  color: #f2c94c;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.7);
+  animation: sw-pop 1.6s ease-out forwards;
+  pointer-events: none;
+}
+
+.sw-pop.down {
+  color: #ff6b5b;
+}
+
+@keyframes sw-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(0.4rem) scale(0.8);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-1.4rem) scale(1);
+  }
+}
+
+/* ---------- pause menu ---------- */
+.pause {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 4, 6, 0.72);
+  backdrop-filter: blur(3px);
+  pointer-events: auto;
+}
+
+.pause-card {
+  width: min(22rem, 90vw);
+  padding: 1.6rem 1.6rem 1.4rem;
+  text-align: center;
+  background: linear-gradient(180deg, #24110f, #150a0b);
+  border: 2px solid var(--brass);
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 4px rgba(0, 0, 0, 0.5),
+    0 20px 50px rgba(0, 0, 0, 0.6);
+}
+
+.pause-card h2 {
+  margin: 0;
+  font-size: 2.2rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--brass);
+}
+
+.pause-who {
+  margin: 0.25rem 0 1.2rem;
+  font-size: 0.85rem;
+  color: rgba(250, 246, 236, 0.65);
+}
+
+.pause-who b {
+  color: var(--ivory);
+}
+
+.pause-sub {
+  margin: 0 0 0.5rem;
+  font-size: 1.2rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.pause-text {
+  margin: 0 0 1.1rem;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  color: rgba(250, 246, 236, 0.85);
+}
+
+.pause-buttons {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.pbtn {
+  padding: 0.7rem 1rem;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ivory);
+  background: rgba(250, 246, 236, 0.07);
+  border: 1px solid rgba(250, 246, 236, 0.22);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.pbtn:hover:not(:disabled),
+.pbtn:focus-visible {
+  background: rgba(210, 169, 79, 0.22);
+  border-color: var(--brass);
+  outline: none;
+}
+
+.pbtn.primary {
+  color: #1b0a0d;
+  background: var(--brass);
+  border-color: var(--brass);
+}
+
+.pbtn.primary:hover,
+.pbtn.primary:focus-visible {
+  background: #e4bd62;
+}
+
+.pbtn.danger:hover:not(:disabled),
+.pbtn.danger:focus-visible {
+  background: rgba(179, 38, 30, 0.55);
+  border-color: #d84a3a;
+}
+
+.pbtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pause-note {
+  margin: 0.8rem 0 0;
+  font-size: 0.8rem;
+  color: rgba(250, 246, 236, 0.55);
+}
+
+/* the skill tree over everything, from the pause menu */
+.skill-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: auto;
+  pointer-events: auto;
+}

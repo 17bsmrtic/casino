@@ -170,6 +170,37 @@
             <img src="assets/items/xray-glasses.svg" alt="" /><span><kbd>X</kbd> X-Ray Glasses</span>
           </button>
         }
+        @if (readResult(); as rr) {
+          <div class="read-result" [class]="'read-result ' + rr.strength" role="status">
+            <svg class="read-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7Zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z" fill="currentColor" /></svg>
+            <span class="read-who">{{ rr.name }}</span>
+            <strong>{{ rr.strength }}</strong>
+          </div>
+        } @else if (canRead()) {
+          <div class="read-wrap">
+            <button type="button" class="read-btn" [class.open]="readOpen()" (click)="readOpen.set(!readOpen())" title="Once a hand: see whether an opponent's hand is weak, medium or strong">
+              <svg class="read-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7Zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z" fill="currentColor" /></svg><span><kbd>Q</kbd> Read</span>
+            </button>
+            @if (readOpen()) {
+              <div class="read-pick" role="menu" aria-label="Read whom?">
+                @for (t of readTargets(); track t.seat) {
+                  <button type="button" role="menuitem" (click)="useRead(t.seat)">{{ t.name }}</button>
+                }
+              </div>
+            }
+          </div>
+        }
+        @if (swagger() !== null) {
+          @let sw = swagger() ?? 0;
+          <div class="swagger" [attr.aria-label]="'Swagger ' + sw + ' of 100'">
+            <span class="sw-label">Swagger</span>
+            <span class="sw-bar"><i [style.width.%]="sw"></i></span>
+            <span class="sw-num">{{ sw }}</span>
+            @if (swaggerPop(); as pop) {
+              <span class="sw-pop" [class.down]="!pop.up">{{ pop.text }}</span>
+            }
+          </div>
+        }
         <dl class="stats">
           <div [class.short]="stackShort()"><dt>Your stack</dt><dd>{{ tableStack() | number }}@if (stackBB(); as bb) { <small>{{ bb }}</small> }</dd></div>
           <div><dt>To call</dt><dd>{{ toCall() | number }}</dd></div>
@@ -260,6 +291,47 @@
         <h2>You died</h2>
         <p>The Tilt Monster lost it. Back to the entrance with {{ startChips | number }} chips.</p>
       }
+    </div>
+  }
+
+  @if (pauseOpen() && !inventoryOpen() && !skillTreeOpen()) {
+    <div class="pause" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div class="pause-card">
+        <h2 id="pause-title">Paused</h2>
+        <p class="pause-who">Playing as <b>{{ gambler.name }}</b></p>
+        @if (quitConfirm()) {
+          <p class="pause-text">Quit to the title screen? You will forfeit this tournament and its entry fee.</p>
+          <div class="pause-buttons">
+            <button type="button" class="pbtn danger" (click)="quit()">Quit</button>
+            <button type="button" class="pbtn" (click)="quitConfirm.set(false)">Keep playing</button>
+          </div>
+        } @else if (optionsOpen()) {
+          <h3 class="pause-sub">Options</h3>
+          <p class="pause-text">Settings are coming soon.</p>
+          <div class="pause-buttons">
+            <button type="button" class="pbtn" (click)="optionsOpen.set(false)">Back</button>
+          </div>
+        } @else {
+          <div class="pause-buttons">
+            <button type="button" class="pbtn primary" (click)="resume()">Resume</button>
+            <button type="button" class="pbtn" (click)="openInventory()">Inventory</button>
+            <button type="button" class="pbtn" (click)="optionsOpen.set(true)">Options</button>
+            <button type="button" class="pbtn" [disabled]="seated()" (click)="openSkillTree()" [title]="seated() ? 'Not while you are at the table' : 'Spend skill points'">
+              Skill Tree
+            </button>
+            <button type="button" class="pbtn danger" (click)="quit()">Quit</button>
+          </div>
+          @if (seated()) {
+            <p class="pause-note">Stand up from the table to change your skills.</p>
+          }
+        }
+      </div>
+    </div>
+  }
+
+  @if (skillTreeOpen()) {
+    <div class="skill-layer">
+      <app-skill-tree [embedded]="true" [characterId]="gambler.skillTree ?? 'hustler'" (closed)="skillTreeOpen.set(false)" />
     </div>
   }
 

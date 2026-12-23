@@ -9,6 +9,7 @@
 import {
   ActionRecord, BLIND_LEVELS, BLIND_LEVEL_MS, BlindLevel, Card, EliminationKind, IPokerGame, KILL_MS, KILL_TIMELINE, PRIZES, PRIZE_POOL, Phase,
   PlayerAction, PokerAI, PokerEvents, PokerSnapshot, ENTRANTS, ENTRY_FEE, SEAT_NAME, SEAT_ORDER, STARTING_STACK, SeatId, SeatState, XRayState,
+  ReadState, ReadStrength, SWAGGER_CAUGHT, SWAGGER_MAX, SWAGGER_WIN, suitOf,
   ShowdownResult, StandingRow, TILT_SEAT, TournamentContext, TournamentResult, TournamentState, blindLevelOf, cardName, prizeFor, rankOf,
 } from './poker-types';
 import { HandEngine, HandResults } from './poker-engine';
@@ -151,7 +152,13 @@ export class PokerGame implements IPokerGame {
   private lastAction: Record<SeatId, string> = this.blankActions();
   private revealed = new Set<SeatId>();
   private message = 'Take a seat to play.';
-  private timers = new Set<unknown>();
+  /** Pending timers. Each remembers when it is due so a pause can stop it and a resume carry on from where it was. */
+  private timers = new Map<number, { h: unknown; at: number; left: number; run: () => void }>();
+  private timerSeq = 0;
+  /** setPaused(true): no timer runs, the blind clock is stopped. */
+  private paused = false;
+  /** The pause stopped a running blind clock (it restarts on resume). */
+  private pausedClock = false;
   private gen = 0;
   private disposed = false;
 
@@ -203,6 +210,13 @@ export class PokerGame implements IPokerGame {
   private humanFolded = false;
   /** Instant AI turns are switched on (setInstantAi). */
   private instantAi = false;
+  /** Read (the Hustler's action skill): owned this tournament, and what was read this hand. */
+  private readOwned = false;
+  private readPeek: { hand: number; seat: SeatId; strength: ReadStrength } | null = null;
+  /** Swagger (the Hustler): kept this tournament (null = the character has none). */
+  private swagger: number | null = null;
+  /** The human bet or raised in the current hand (for "caught bluffing"). */
+  private humanAggressive = false;
 
   constructor(private events: PokerEvents, private ais: Record<AISeatId, PokerAI>, options?: Partial<PokerOptions>) {
     this.o = { ...defaultOptions(), ...(options ?? {}) };
@@ -243,12 +257,12 @@ export class PokerGame implements IPokerGame {
   private canUseXray(): boolean {
     const eng = this.engine;
     return (
-      this.xrayLeft > 0 && this.handLive && eng !== null && !eng.isOver && this.phase === 'betting' && eng.street === 'preflop' &&
+      this.xrayLeft > 0 && !this.paused && this.handLive && eng !== null && !eng.isOver && this.phase === 'betting' && eng.street === 'preflop' &&
       eng.has('player') && !eng.seatView('player').folded && this.xrayTargets().length > 0
     );
   }
 
-  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean }): void {
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean }): void {
     if (this.disposed) throw new Error('game disposed');
     if (this.phase !== 'away' && this.phase !== 'finished') throw new Error('already seated');
     // a completely fresh tournament
@@ -266,6 +280,11 @@ export class PokerGame implements IPokerGame {
     this.xrayOwned = options?.xray === true; // the glasses recharge for every tournament
     this.xrayLeft = this.xrayOwned ? 1 : 0;
     this.xrayPeek = null;
+    this.readOwned = options?.read === true;
+    this.readPeek = null;
+    this.swagger = options?.swagger ? 0 : null;
+    this.paused = false;
+    this.pausedClock = false;
     this.foxSwaps = 0;
     this.desperationVictim = null;
     this.stacks = this.freshStacks();
@@ -293,7 +312,7 @@ export class PokerGame implements IPokerGame {
   }
 
   playerAct(action: PlayerAction): void {
-    if (this.disposed || this.phase !== 'betting' || !this.engine || this.engine.toAct !== 'player') return;
+    if (this.disposed || this.paused || this.phase !== 'betting' || !this.engine || this.engine.toAct !== 'player') return;
     const legal = this.engine.legalActions('player');
     this.act('player', action, legal.isOpeningBet);
     if (this.engine.has('player') && this.engine.seatView('player').folded) this.humanFolded = true;
@@ -324,6 +343,8 @@ export class PokerGame implements IPokerGame {
     if (this.killVictim === 'player') return 0;
     this.gen++;
     this.cancelAll();
+    this.paused = false;
+    this.pausedClock = false;
     this.resetToAway();
     this.emitSnapshot();
     return 0;
@@ -339,17 +360,52 @@ export class PokerGame implements IPokerGame {
 
   private later(ms: number, fn: () => void): void {
     const g = this.gen;
-    let handle: unknown;
-    handle = this.o.schedule(() => {
-      this.timers.delete(handle);
-      if (g !== this.gen || this.disposed) return;
-      fn();
-    }, Math.max(0, ms));
-    this.timers.add(handle);
+    const id = ++this.timerSeq;
+    const t = {
+      h: null as unknown,
+      at: 0,
+      left: Math.max(0, ms),
+      run: () => {
+        this.timers.delete(id);
+        if (g !== this.gen || this.disposed) return;
+        fn();
+      },
+    };
+    this.timers.set(id, t);
+    if (!this.paused) this.arm(t);
+  }
+  private arm(t: { h: unknown; at: number; left: number; run: () => void }): void {
+    t.at = this.o.now() + t.left;
+    t.h = this.o.schedule(t.run, t.left);
   }
   private cancelAll(): void {
-    for (const h of this.timers) this.o.cancel(h);
+    for (const t of this.timers.values()) if (t.h !== null) this.o.cancel(t.h);
     this.timers.clear();
+  }
+
+  setPaused(on: boolean): void {
+    if (this.disposed || on === this.paused) return;
+    this.paused = on;
+    if (on) {
+      const now = this.o.now();
+      for (const t of this.timers.values()) {
+        if (t.h === null) continue;
+        this.o.cancel(t.h);
+        t.h = null;
+        t.left = Math.max(0, t.at - now);
+      }
+      if (this.clockRunning) {
+        this.freezeClock();
+        this.pausedClock = true;
+      }
+    } else {
+      for (const t of this.timers.values()) if (t.h === null) this.arm(t);
+      if (this.pausedClock) {
+        this.pausedClock = false;
+        this.resumeClock();
+      }
+    }
+    if (this.phase !== 'away') this.emitSnapshot();
   }
   private thinkDelay(): number {
     const j = 1 + (this.o.rng() * 2 - 1) * 0.1;
@@ -470,6 +526,7 @@ export class PokerGame implements IPokerGame {
     this.engine.start();
     this.handLive = true;
     this.humanFolded = false;
+    this.humanAggressive = false;
     this.phase = 'dealing';
     this.message = 'Dealing...';
     if (newLevel) {
@@ -606,6 +663,7 @@ export class PokerGame implements IPokerGame {
     const eng = this.engine!;
     const lastAggr = eng.buildContext(seat).lastAggressor; // who was the aggressor before this action
     const rec = eng.applyAction(seat, action);
+    if (seat === 'player' && rec.kind === 'raise') this.humanAggressive = true;
     const text = actionText(rec, wasOpening);
     this.lastAction[seat] = text;
     this.events.action(seat, rec, text);
@@ -689,6 +747,7 @@ export class PokerGame implements IPokerGame {
       this.meter.add(1, this.desperationVictim, `Busted by ${this.nameOf(this.desperationVictim)}`);
       this.meter.decayContributions();
     } else this.tiltOnHandResult(res);
+    this.swaggerOnHandResult(res);
     this.phase = 'showdown';
     this.message = this.resultMessage(res.winners, res.showdown, res.uncontested);
     if (!res.uncontested) this.events.dealer('Showdown');
@@ -1053,8 +1112,91 @@ export class PokerGame implements IPokerGame {
       armor: this.armor,
       xray: this.xrayState(),
       skipping: this.skipping(),
+      read: this.readState(),
+      swagger: this.swagger,
+      paused: this.paused,
       tournament: tstate,
     };
+  }
+
+  /* ------------------------------ Read & Swagger (the Hustler) ------------------------------ */
+
+  /** Opponents the human could Read right now (empty when Read can't be used). */
+  private readTargets(): SeatId[] {
+    const eng = this.engine;
+    if (!this.readOwned || this.paused || !eng || !this.handLive || this.phase !== 'betting') return [];
+    if (!eng.has('player') || eng.seatView('player').folded) return [];
+    if (this.readPeek && this.readPeek.hand === this.handNumber) return [];
+    return eng.seats.filter(x => x !== 'player' && !eng.seatView(x).folded);
+  }
+
+  useRead(seat: SeatId): ReadStrength | null {
+    if (this.disposed || !this.readTargets().includes(seat)) return null;
+    const strength = this.handStrength(seat);
+    this.readPeek = { hand: this.handNumber, seat, strength };
+    this.emitSnapshot();
+    return strength;
+  }
+
+  /**
+   * How a hand looks right now. Before the flop: by starting-hand rank (top 20% strong, top 50% medium). After it: two pair or
+   * better that uses his own cards is strong, a pair made with his own cards is medium, the rest (nothing, or only the board) weak.
+   */
+  private handStrength(seat: SeatId): ReadStrength {
+    const eng = this.engine!;
+    const hole = eng.holeOf(seat);
+    const board = eng.board;
+    if (board.length < 3) {
+      const p = preflopPercentile(hole[0], hole[1]);
+      return p < 0.2 ? 'strong' : p < 0.5 ? 'medium' : 'weak';
+    }
+    const cat = categoryOf(evaluate([...hole, ...board]));
+    const boardCat = board.length >= 5 ? categoryOf(evaluate(board)) : boardPairCategory(board);
+    if (cat > boardCat && cat >= 2) return 'strong';
+    if (cat > boardCat && cat === 1) return 'medium';
+    // a flush draw (four to a flush with one of his cards) still counts for something before the river
+    if (board.length < 5) {
+      const n = [0, 0, 0, 0];
+      for (const c of [...hole, ...board]) n[suitOf(c)]++;
+      if (n.some((k, su) => k >= 4 && (suitOf(hole[0]) === su || suitOf(hole[1]) === su))) return 'medium';
+    }
+    return 'weak';
+  }
+
+  private readState(): ReadState {
+    const p = this.readPeek;
+    const live = p !== null && p.hand === this.handNumber && this.handLive;
+    const targets = this.readTargets();
+    return {
+      owned: this.readOwned,
+      canUse: targets.length > 0,
+      targets,
+      seat: live ? p!.seat : null,
+      strength: live ? p!.strength : null,
+    };
+  }
+
+  /** Swagger at the end of a hand: a pot won without a showdown fills it, getting caught bluffing drains it. */
+  private swaggerOnHandResult(res: HandResults): void {
+    const eng = this.engine;
+    if (this.swagger === null || !eng || !eng.has('player')) return;
+    const won = res.winners.some(w => w.seat === 'player' && w.won > 0);
+    if (res.uncontested && won) {
+      this.changeSwagger(SWAGGER_WIN, 'Won without a showdown');
+      return;
+    }
+    const mine = res.showdown.find(r => r.seat === 'player');
+    if (!res.uncontested && mine && !won && this.humanAggressive) {
+      const cat = categoryOf(evaluate([...mine.hole, ...eng.board]));
+      if (cat <= 1) this.changeSwagger(-SWAGGER_CAUGHT, 'Caught bluffing');
+    }
+  }
+
+  private changeSwagger(delta: number, reason: string): void {
+    if (this.swagger === null) return;
+    const before = this.swagger;
+    this.swagger = Math.max(0, Math.min(SWAGGER_MAX, before + delta));
+    if (this.swagger !== before) this.events.swagger?.(this.swagger, this.swagger - before, reason);
   }
 
   private xrayState(): XRayState {
@@ -1074,4 +1216,14 @@ export class PokerGame implements IPokerGame {
     if (this.disposed) return;
     this.events.snapshot(this.buildSnapshot());
   }
+}
+
+/** Category (0 nothing, 1 pair, 2 two pair, 3 trips) of 3-4 board cards on their own. */
+function boardPairCategory(board: readonly Card[]): number {
+  const n = new Map<number, number>();
+  for (const c of board) n.set(rankOf(c), (n.get(rankOf(c)) ?? 0) + 1);
+  const counts = [...n.values()];
+  if (counts.some(k => k >= 3)) return 3;
+  const pairs = counts.filter(k => k === 2).length;
+  return pairs >= 2 ? 2 : pairs === 1 ? 1 : 0;
 }

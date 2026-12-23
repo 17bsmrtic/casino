@@ -293,8 +293,35 @@ export interface PokerSnapshot {
   xray: XRayState;
   /** The human folded this hand and fast-forward is on: the rest of the hand plays out at speed (the view speeds its animations up too). */
   skipping: boolean;
+  /** The Hustler's action skill Read. */
+  read: ReadState;
+  /** The Hustler's Swagger, 0..100; null when the character has no Swagger. */
+  swagger: number | null;
+  /** The game is paused (pause menu): no timers run and the blind clock is stopped. */
+  paused: boolean;
   tournament: TournamentState;
 }
+
+/** What Read tells you about an opponent's hand. */
+export type ReadStrength = 'weak' | 'medium' | 'strong';
+
+/** Read (the Hustler's action skill): once a hand, see how strong one opponent's hand is right now. */
+export interface ReadState {
+  /** The character has Read. */
+  owned: boolean;
+  /** It can be used right now (the human is in the hand, not folded, hasn't read this hand, somebody is in it with him). */
+  canUse: boolean;
+  /** Opponents in the hand who can be read (empty when it can't be used). */
+  targets: SeatId[];
+  /** Whom he read this hand and what he learned (null outside that hand). */
+  seat: SeatId | null;
+  strength: ReadStrength | null;
+}
+
+/** Swagger: +SWAGGER_WIN for a pot won without a showdown, -SWAGGER_CAUGHT when caught bluffing (bet or raised, then lost a showdown with one pair or less). */
+export const SWAGGER_MAX = 100;
+export const SWAGGER_WIN = 10;
+export const SWAGGER_CAUGHT = 15;
 
 /** X-Ray Glasses: once per tournament, before the flop, the human secretly sees one random opponent's hole cards. */
 export interface XRayState {
@@ -347,6 +374,8 @@ export interface PokerEvents {
    * Fired while the game waits ~FOX_SWAP_MS before the betting starts. Optional for listeners.
    */
   cardSwap?(thief: SeatId, victim: SeatId, taken: Card, given: Card): void;
+  /** The human's Swagger changed (new level 0..100, the change, and why, e.g. "Won without a showdown"). */
+  swagger?(level: number, delta: number, reason: string): void;
   /** The tournament is over for the human: he won, busted out, or was shot. Fired exactly once per tournament (never on standUp). The wallet is credited by the UI from `humanPrize`. */
   tournamentOver(result: TournamentResult): void;
   /** The Tilt Monster's bar changed. `level` is the new value 0..1, `delta` the change (negative = he calmed down), `cause` who/what moved it (null = time passing), `reason` a short caption, e.g. "Beaten by You". */
@@ -387,7 +416,11 @@ export interface IPokerGame {
    * Starts a new tournament: the human takes the chair, all six start with STARTING_STACK, level 1 begins, the first hand is dealt.
    * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
-  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean }): void;
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean }): void;
+  /** Read (see ReadState) one opponent: returns what his hand looks like, or null when it can't be used now. */
+  useRead(seat: SeatId): ReadStrength | null;
+  /** Pauses / resumes the whole game: timers stop where they are and carry on from there, the blind clock stops too. */
+  setPaused(on: boolean): void;
   /** Puts the X-Ray Glasses on (see XRayState): returns whose cards the human now sees, or null when they can't be used now. */
   useXray(): SeatId | null;
   /** Only valid while snapshot.toAct === 'player'. Illegal actions are repaired (e.g. a short raise becomes a call). */

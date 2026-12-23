@@ -3,7 +3,11 @@
   <div class="grain" aria-hidden="true"></div>
 
   <header class="top">
-    <a class="back" routerLink="/characters"><span aria-hidden="true">&larr;</span> Back</a>
+    @if (embedded()) {
+      <button type="button" class="back" (click)="back()"><span aria-hidden="true">&larr;</span> Back</button>
+    } @else {
+      <a class="back" routerLink="/characters"><span aria-hidden="true">&larr;</span> Back</a>
+    }
     <div class="who">
       <p class="sub">{{ gambler().title }}</p>
       <h1>{{ gambler().name }} <span>&mdash; Skills</span></h1>
@@ -133,7 +137,7 @@
 
   <footer class="bottom">
     <p class="hint">Click to add a point &bull; Right-click or Shift-click to take one back &bull; Every {{ perTier }} points open the next tier</p>
-    <p class="note">Plan only for now: skill points will be earned by winning tables on a run.</p>
+    <p class="note">Only Read and Swagger work at the table so far; the skills themselves are a plan for now.</p>
     <button type="button" class="reset-all" (click)="resetAll()">Reset all</button>
   </footer>
 </main>

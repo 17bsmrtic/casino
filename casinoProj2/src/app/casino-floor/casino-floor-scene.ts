@@ -21,6 +21,7 @@ import {
   PokerSnapshot,
   SEAT_CHAIR,
   SEAT_ORDER,
+  ReadStrength,
   SeatId,
   TILT_SEAT,
 } from './poker/poker-types';
@@ -460,14 +461,15 @@ export class CasinoFloorScene {
    * the chair and the game is 'away' (first time, after quitting) or 'finished' (play again): everything on the table (characters,
    * chairs, chips, cards, clock) is restored first. Returns false, and the caller must refund, when the game refused.
    */
-  pokerSitDown(armor = false, avoidance = false, xray = false): boolean {
+  pokerSitDown(armor = false, avoidance = false, xray = false, hustler = false): boolean {
     const game = this.game;
     if (!game || !this.seated || this.humanDying) return false;
     const phase = game.getSnapshot().phase;
     if (phase !== 'away' && phase !== 'finished') return false;
     this.resetTable();
     try {
-      game.sitDown({ armor, avoidance, xray });
+      // the Hustler brings his action skill Read and his Swagger
+      game.sitDown({ armor, avoidance, xray, read: hustler, swagger: hustler });
     } catch (error) {
       console.error('The poker game refused to start the tournament', error);
       return false;
@@ -484,6 +486,16 @@ export class CasinoFloorScene {
   /** Puts the X-Ray Glasses on: whose cards the player now sees, or null when they can't be used right now. */
   pokerUseXray(): SeatId | null {
     return this.game && this.satDown ? this.game.useXray() : null;
+  }
+
+  /** The Hustler's Read on one opponent: weak / medium / strong, or null when it can't be used now. */
+  pokerUseRead(seat: SeatId): ReadStrength | null {
+    return this.game && this.satDown ? this.game.useRead(seat) : null;
+  }
+
+  /** Pause menu: the tournament's timers and the blind clock stop (setPaused stops the 3D loop itself). */
+  pokerSetPaused(on: boolean): void {
+    this.game?.setPaused(on);
   }
 
   /** Leaves the chair (and the tournament: quitting forfeits everything): the camera walks back behind it. Always returns 0. */
@@ -573,6 +585,10 @@ export class CasinoFloorScene {
         if (!live()) return;
         this.pokerView?.onCardSwap(thief, taken, given);
         ui?.cardSwap?.(thief, victim, taken, given);
+      },
+      swagger: (level, delta, reason) => {
+        if (!live()) return;
+        ui?.swagger?.(level, delta, reason);
       },
       dealer: (text) => {
         if (!live()) return;
