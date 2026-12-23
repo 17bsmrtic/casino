@@ -184,8 +184,8 @@
 .tree {
   --tree: #d3ad5e;
   position: relative;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--tree) 34%, #120c0f) 0%, #120c0f 38%, #0d080b 100%),
@@ -263,11 +263,107 @@
 
 .tree-body {
   position: relative;
+  flex: 1;
   display: grid;
   grid-template-columns: 0.8rem 1fr;
   gap: 0.6rem;
   padding: clamp(0.4rem, 1vh, 0.8rem) 0.7rem 0.4rem 0.6rem;
   min-height: 0;
+}
+
+/* the tree's own resource (Swagger): a one-line meter strip under the header */
+.resource {
+  position: relative;
+  z-index: 5;
+  height: 1.7rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.8rem;
+  border-bottom: 3px solid var(--ink);
+  background: rgba(0, 0, 0, 0.35);
+  outline: none;
+}
+
+.resource.none {
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.res-meter {
+  position: relative;
+  width: 3.4rem;
+  height: 0.6rem;
+  background: #050305;
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tree) 60%, transparent);
+  overflow: hidden;
+}
+
+.res-meter i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: linear-gradient(90deg, var(--tree), var(--gold));
+  animation: swagger 3.2s ease-in-out infinite;
+}
+
+.res-name {
+  font: 400 1.05rem / 1 var(--display);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+
+.res-info {
+  width: 1rem;
+  height: 1rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--gold);
+  color: var(--ink);
+  font: 400 0.75rem / 1 var(--display);
+  cursor: help;
+}
+
+.res-tip {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0.6rem;
+  right: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  background: #17101a;
+  border: 3px solid var(--ink);
+  box-shadow:
+    0 0 0 2px var(--gold),
+    0 8px 18px rgba(0, 0, 0, 0.6);
+  font: 400 0.85rem / 1.4 var(--body);
+  color: var(--ivory);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+
+.resource:hover .res-tip,
+.resource:focus-visible .res-tip {
+  opacity: 1;
+  visibility: visible;
+}
+
+@keyframes swagger {
+  0% { width: 0; }
+  70% { width: 100%; }
+  85% { width: 100%; filter: brightness(1.6); }
+  100% { width: 0; }
+}
+
+/* the resource's name in tooltips */
+:host ::ng-deep .tip-text b {
+  color: var(--gold);
+  font-weight: 600;
 }
 
 /* progress rail down the left side */
@@ -333,7 +429,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.15rem;
+  gap: 0.05rem;
 }
 
 .slot.empty {
@@ -342,7 +438,7 @@
 
 /* ---------- skill buttons ---------- */
 .skill {
-  --s: clamp(2.2rem, min(4.3vw, 5.4vh), 3.6rem);
+  --s: clamp(2.1rem, min(4.2vw, 5vh), 3.4rem);
   position: relative;
   width: var(--s);
   height: var(--s);
@@ -415,7 +511,7 @@
 
 /* the capstone: bigger, with a star-like frame */
 .skill.capstone {
-  --s: clamp(2.7rem, min(5.4vw, 6.6vh), 4.4rem);
+  --s: clamp(2.6rem, min(5.2vw, 6.2vh), 4.2rem);
   border-radius: 50%;
   border-width: 4px;
 }
@@ -451,8 +547,10 @@
 }
 
 .rank {
+  position: relative;
+  z-index: 1;
   padding: 0.05rem 0.4rem;
-  font: 400 0.95rem / 1 var(--display);
+  font: 400 0.9rem / 1 var(--display);
   letter-spacing: 0.1em;
   color: var(--ivory);
   background: var(--ink);
@@ -558,6 +656,7 @@
 }
 
 .tree-reset {
+  align-self: flex-end;
   margin: 0 0.8rem 0.6rem;
   padding: 0.35em 0.8em;
   justify-self: end;
@@ -619,8 +718,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .skill.addable {
+  .skill.addable,
+  .res-meter i {
     animation: none;
+  }
+  .res-meter i {
+    width: 60%;
   }
   .rail-fill,
   .tier,

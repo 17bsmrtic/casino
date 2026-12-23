@@ -36,6 +36,18 @@
           <span class="tree-pts">{{ points(tree) }}</span>
         </header>
 
+        <!-- every tree keeps this strip so the tiers line up across the three trees -->
+        @if (tree.resource; as res) {
+          <div class="resource" tabindex="0" [attr.aria-label]="res.name + ': ' + res.text">
+            <span class="res-meter" aria-hidden="true"><i></i></span>
+            <span class="res-name">{{ res.name }}</span>
+            <span class="res-info" aria-hidden="true">?</span>
+            <div class="res-tip" role="tooltip">{{ res.text }}</div>
+          </div>
+        } @else {
+          <div class="resource none" aria-hidden="true"></div>
+        }
+
         <div class="tree-body">
           <!-- progress down the tree, notched every 5 points -->
           <div class="rail" aria-hidden="true">
@@ -88,7 +100,7 @@
                           @if (s.flavor) {
                             <p class="tip-flavor">&ldquo;{{ s.flavor }}&rdquo;</p>
                           }
-                          <p class="tip-text">{{ describe(s) }}</p>
+                          <p class="tip-text" [innerHTML]="highlight(describe(s), tree)"></p>
                           @if (current(s) || next(s)) {
                             <dl class="tip-vals">
                               @if (current(s)) {

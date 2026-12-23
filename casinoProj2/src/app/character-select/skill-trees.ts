@@ -34,6 +34,8 @@ export interface SkillTreeBranch {
   tagline: string;
   color: string;
   icon: SkillIcon;
+  /** The tree's own resource that its skills build and spend (e.g. Swagger), if it has one. */
+  resource?: { name: string; text: string };
   skills: Skill[];
 }
 
@@ -63,17 +65,22 @@ export const HUSTLER_SKILLS: CharacterSkills = {
       tagline: 'Bluffing',
       color: '#d3ad5e',
       icon: 'mask',
+      resource: {
+        name: 'Swagger',
+        text: 'A meter from 0 to 100. Win pots without a showdown to fill it. Getting caught bluffing drains it. Spend it on Trash Talk, or fill it to become The Legend.',
+      },
       skills: [
-        { id: 'poker-face', name: 'Poker Face', tier: 1, col: 0, maxRank: 5, icon: 'mask', text: 'Opponents misjudge your hand strength {v} more often.', perRank: 4, unit: '%', flavor: 'Nothing to see here.' },
-        { id: 'cold-stare', name: 'Cold Stare', tier: 1, col: 2, maxRank: 5, icon: 'stare', text: 'Opponents are {v} more likely to fold to your raises.', perRank: 3, unit: '%' },
-        { id: 'big-talker', name: 'Big Talker', tier: 2, col: 0, maxRank: 5, icon: 'mouth', text: 'Your all-ins make opponents {v} more likely to fold.', perRank: 4, unit: '%', flavor: 'All in. Obviously.' },
-        { id: 'thick-skin', name: 'Thick Skin', tier: 2, col: 2, maxRank: 1, icon: 'shield', text: 'Getting caught bluffing no longer makes opponents call you more.' },
-        { id: 'reputation', name: 'Reputation', tier: 3, col: 1, maxRank: 5, icon: 'crown', text: 'Each pot you win without a showdown gives +{v} fold chance for the rest of the run (up to 10 stacks).', perRank: 0.5, unit: '%', flavor: 'They\u2019ve heard about you.' },
-        { id: 'fear-tax', name: 'Fear Tax', tier: 4, col: 0, maxRank: 5, icon: 'coin', text: 'When someone folds to your raise, take an extra {v} of the pot from their stack.', perRank: 4, unit: '%' },
-        { id: 'read-the-room', name: 'Read the Room', tier: 4, col: 2, maxRank: 3, icon: 'eye', text: 'Read also shows one of their cards {v} of the time.', perRank: 15, unit: '%' },
-        { id: 'snake-oil', name: 'Snake Oil', tier: 5, col: 0, maxRank: 5, icon: 'flame', text: 'Opponents believe you\u2019re holding a stronger hand {v} more often.', perRank: 3, unit: '%' },
-        { id: 'momentum', name: 'Momentum', tier: 5, col: 2, maxRank: 5, icon: 'chart', text: 'Each pot won in a row gives +{v} fold chance. Resets when you lose one.', perRank: 2, unit: '%' },
-        { id: 'long-con', name: 'The Long Con', tier: 6, col: 1, maxRank: 1, icon: 'star', capstone: true, text: 'Every fifth hand the whole table believes you have the nuts: they fold twice as often, and every fold pays your Fear Tax double.', flavor: 'Patience is a scam with good timing.' },
+        { id: 'poker-face', name: 'Poker Face', tier: 1, col: 0, maxRank: 5, icon: 'mask', text: 'Win a pot without a showdown: +{v} Swagger.', perRank: 4, flavor: 'Nothing to see here.' },
+        { id: 'fake-tell', name: 'Fake Tell', tier: 1, col: 2, maxRank: 3, icon: 'hand', text: 'Once a hand, plant a fake tell: tap the table, sigh or fiddle with your chips. {v} chance the table misreads your hand for the rest of it.', perRank: 30, unit: '%', flavor: 'Oh no. Anyway.' },
+        { id: 'show-one', name: 'Show One', tier: 2, col: 0, maxRank: 1, icon: 'ace', text: 'Once per table, flash a hole card at the table, real or fake: your choice. Everyone reacts to what they saw.' },
+        { id: 'trash-talk', name: 'Trash Talk', tier: 2, col: 2, maxRank: 5, icon: 'mouth', text: 'Spend 20 Swagger to get in an opponent\u2019s head: {v} chance they fold to your next bet, no matter what they hold.', perRank: 12, unit: '%', flavor: 'You sure about that?' },
+        { id: 'stare-down', name: 'Stare Down', tier: 3, col: 1, maxRank: 3, icon: 'stare', text: 'Active, once per table: lock eyes with one opponent in a quick timing duel (your timing window is {v} wider). Win and they fold or give away their hand strength. Lose and you blink first: the whole table calls you this hand.', perRank: 25, unit: '%', flavor: 'First one to blink loses.' },
+        { id: 'fear-tax', name: 'Fear Tax', tier: 4, col: 0, maxRank: 5, icon: 'coin', text: 'When someone folds to your raise, take an extra {v} of the pot straight out of their stack. Cha-ching.', perRank: 4, unit: '%' },
+        { id: 'double-down', name: 'Double Down Bluff', tier: 4, col: 1, maxRank: 1, icon: 'flame', text: 'Got called? Raise again. If they fold now, you win double. If they call, you lose everything you put in.', flavor: 'In for a penny.' },
+        { id: 'thick-skin', name: 'Thick Skin', tier: 4, col: 2, maxRank: 5, icon: 'shield', text: 'Getting caught bluffing drains {v} less Swagger and angers the Tilt Monster less.', perRank: 10, unit: '%' },
+        { id: 'rattled', name: 'Rattled', tier: 5, col: 0, maxRank: 5, icon: 'needle', text: 'Every bluff that works raises that opponent\u2019s tilt by {v}. Tilted players make bad calls, and the Tilt Monster notices them.', perRank: 4, unit: '%' },
+        { id: 'smoke-mirrors', name: 'Smoke and Mirrors', tier: 5, col: 2, maxRank: 5, icon: 'smoke', text: 'Anything that peeks at your cards (the Fox, X-Ray Glasses) sees a fake hand {v} of the time.', perRank: 15, unit: '%' },
+        { id: 'the-legend', name: 'The Legend', tier: 6, col: 1, maxRank: 1, icon: 'crown', capstone: true, text: 'At full Swagger, become The Legend: for three hands everyone believes you hold the nuts. The AIs panic and fold to anything, Little Fish might faint, and the Tilt Monster won\u2019t dare raise you. Then your Swagger empties.', flavor: 'They\u2019ll be talking about this one for years.' },
       ],
     },
     {
@@ -152,6 +159,41 @@ export function skillValue(skill: Skill, rank: number): string {
 
 export function skillText(skill: Skill, rank: number): string {
   return skill.text.replace('{v}', skillValue(skill, Math.max(1, rank)));
+}
+
+/**
+ * Makes a saved plan fit the current trees: unknown skills go, ranks are capped at their maximum, and points that sit in a tier
+ * that is no longer open (because a tree was redesigned) are refunded, deepest tier first.
+ */
+export function sanitize(skills: CharacterSkills, alloc: Allocation): Allocation {
+  const out: Allocation = {};
+  for (const tree of skills.trees) {
+    for (const sk of tree.skills) {
+      const r = Math.min(sk.maxRank, Math.max(0, Math.floor(alloc[sk.id] ?? 0)));
+      if (r > 0) out[sk.id] = r;
+    }
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const sk of [...tree.skills].sort((x, y) => y.tier - x.tier)) {
+        if (out[sk.id] > 0 && !tierOpen(tree, out, sk.tier)) {
+          delete out[sk.id];
+          changed = true;
+        }
+      }
+    }
+  }
+  // never more than the budget
+  let over = spent(skills, out) - skills.points;
+  for (const tree of skills.trees) {
+    for (const sk of [...tree.skills].sort((x, y) => y.tier - x.tier)) {
+      while (over > 0 && out[sk.id] > 0 && canRemove(tree, out, sk)) {
+        out[sk.id]--;
+        if (out[sk.id] === 0) delete out[sk.id];
+        over--;
+      }
+    }
+  }
+  return out;
 }
 
 const KEY = (id: string): string => `chaosCasino.skills.${id}`;

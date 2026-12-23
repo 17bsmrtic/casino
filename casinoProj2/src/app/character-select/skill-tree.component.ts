@@ -14,6 +14,7 @@ import {
   TIERS,
   canRemove,
   loadAllocation,
+  sanitize,
   saveAllocation,
   skillText,
   skillValue,
@@ -53,7 +54,7 @@ export class SkillTreeComponent {
   private readonly iconCache = new Map<string, SafeHtml>();
 
   constructor() {
-    this.alloc.set(loadAllocation(this.data().id));
+    this.alloc.set(sanitize(this.data(), loadAllocation(this.data().id)));
   }
 
   protected icon(name: SkillIcon): SafeHtml {
@@ -138,6 +139,13 @@ export class SkillTreeComponent {
   protected next(skill: Skill): string {
     const r = this.rank(skill);
     return r < skill.maxRank && skill.perRank !== undefined ? skillValue(skill, r + 1) : '';
+  }
+
+  /** Tooltip text with the tree's resource name (Swagger) picked out. */
+  protected highlight(text: string, tree: SkillTreeBranch): string {
+    const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const res = tree.resource?.name;
+    return res ? esc.split(res).join(`<b>${res}</b>`) : esc;
   }
 
   protected describe(skill: Skill): string {

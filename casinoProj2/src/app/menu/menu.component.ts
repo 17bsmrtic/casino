@@ -1,8 +1,7 @@
 import { ChangeDetectionStrategy, Component, HostListener, inject } from '@angular/core';
-import { RouterLink } from '@angular/router';
-import { GameStartService } from '../shared/game-start.service';
+import { Router, RouterLink } from '@angular/router';
 
-/** Title screen: Start Game shows a loading bar while the game downloads, then drops the player onto the casino floor. */
+/** Title screen: Start Game (or Enter) goes to the character select; its Ready button loads the game. */
 @Component({
   selector: 'app-menu',
   standalone: true,
@@ -12,18 +11,13 @@ import { GameStartService } from '../shared/game-start.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MenuComponent {
-  private readonly game = inject(GameStartService);
+  private readonly router = inject(Router);
 
-  /** Enter also starts the game, as long as nothing else (a link, a button) has focus. */
+  /** Enter also starts, as long as nothing else (a link, a button) has focus. */
   @HostListener('window:keydown.enter', ['$event'])
   protected onEnter(event: Event): void {
     const target = event.target as HTMLElement | null;
     if (target && target !== document.body && target.closest('a, button')) return;
-    void this.game.start();
-  }
-
-  protected onStartClick(event: Event): void {
-    event.preventDefault();
-    void this.game.start();
+    void this.router.navigateByUrl('/characters');
   }
 }
