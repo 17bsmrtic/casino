@@ -470,7 +470,7 @@ export class CasinoFloorScene {
    * the chair and the game is 'away' (first time, after quitting) or 'finished' (play again): everything on the table (characters,
    * chairs, chips, cards, clock) is restored first. Returns false, and the caller must refund, when the game refused.
    */
-  pokerSitDown(armor = false, avoidance = false, xray = false, hustler = false): boolean {
+  pokerSitDown(armor = false, avoidance = false, xray = false, hustler = false, smoothBluff = false): boolean {
     const game = this.game;
     if (!game || !this.seated || this.humanDying) return false;
     const phase = game.getSnapshot().phase;
@@ -478,7 +478,7 @@ export class CasinoFloorScene {
     this.resetTable();
     try {
       // the Hustler brings his action skill Read and his Swagger
-      game.sitDown({ armor, avoidance, xray, read: hustler, swagger: hustler });
+      game.sitDown({ armor, avoidance, xray, read: hustler, swagger: hustler, smoothBluff });
     } catch (error) {
       console.error('The poker game refused to start the tournament', error);
       return false;
@@ -598,6 +598,9 @@ export class CasinoFloorScene {
       swagger: (level, delta, reason) => {
         if (!live()) return;
         ui?.swagger?.(level, delta, reason);
+      },
+      smoothBluff: () => {
+        if (live()) ui?.smoothBluff?.();
       },
       dealer: (text) => {
         if (!live()) return;

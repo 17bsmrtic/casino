@@ -1,13 +1,13 @@
 /**
  * Skill trees, Borderlands 2 style: three trees per character, six tiers each. Tier N opens once 5 x (N - 1)
  * points are spent in the tiers above it in the same tree; the last tier holds the one-point capstone.
- * These are a planner for now: the points are not used by the poker game yet.
+ * Mostly a planner for now: of the skills, only Smooth Bluff is used by the poker game so far (see hasSkill).
  */
 
 export type SkillIcon =
   | 'eye' | 'stare' | 'mouth' | 'shield' | 'crown' | 'coin' | 'mask' | 'flame' | 'chart' | 'star'
   | 'hand' | 'target' | 'ace' | 'deck' | 'sleeve' | 'spark' | 'swap' | 'stack' | 'smoke' | 'river'
-  | 'bubble' | 'needle' | 'cash' | 'heart' | 'chain' | 'gun' | 'badge' | 'puppet' | 'whisper' | 'handshake';
+  | 'bubble' | 'needle' | 'cash' | 'heart' | 'chain' | 'gun' | 'badge' | 'puppet' | 'whisper' | 'handshake' | 'wink';
 
 export interface Skill {
   id: string;
@@ -72,7 +72,7 @@ export const HUSTLER_SKILLS: CharacterSkills = {
       skills: [
         { id: 'poker-face', name: 'Poker Face', tier: 1, col: 0, maxRank: 5, icon: 'mask', text: 'Win a pot without a showdown: +{v} Swagger.', perRank: 4, flavor: 'Nothing to see here.' },
         { id: 'fake-tell', name: 'Fake Tell', tier: 1, col: 2, maxRank: 3, icon: 'hand', text: 'Once a hand, plant a fake tell: tap the table, sigh or fiddle with your chips. {v} chance the table misreads your hand for the rest of it.', perRank: 30, unit: '%', flavor: 'Oh no. Anyway.' },
-        { id: 'show-one', name: 'Show One', tier: 2, col: 0, maxRank: 1, icon: 'ace', text: 'Once per table, flash a hole card at the table, real or fake: your choice. Everyone reacts to what they saw.' },
+        { id: 'smooth-bluff', name: 'Smooth Bluff', tier: 2, col: 0, maxRank: 1, icon: 'wink', text: 'Bluffing the Tilt Monster doesn\u2019t fill his bar. A bluff is any bet or raise with a weak hand.', flavor: 'Who, me?' },
         { id: 'trash-talk', name: 'Trash Talk', tier: 2, col: 2, maxRank: 5, icon: 'mouth', text: 'Spend 20 Swagger to get in an opponent\u2019s head: {v} chance they fold to your next bet, no matter what they hold.', perRank: 12, unit: '%', flavor: 'You sure about that?' },
         { id: 'stare-down', name: 'Stare Down', tier: 3, col: 1, maxRank: 3, icon: 'stare', text: 'Active, once per table: lock eyes with one opponent in a quick timing duel (your timing window is {v} wider). Win and they fold or give away their hand strength. Lose and you blink first: the whole table calls you this hand.', perRank: 25, unit: '%', flavor: 'First one to blink loses.' },
         { id: 'fear-tax', name: 'Fear Tax', tier: 4, col: 0, maxRank: 5, icon: 'coin', text: 'When someone folds to your raise, take an extra {v} of the pot straight out of their stack. Cha-ching.', perRank: 4, unit: '%' },
@@ -209,6 +209,12 @@ export function loadAllocation(id: string): Allocation {
     /* ignore broken or blocked storage */
   }
   return {};
+}
+
+/** Does this character have at least one point in the skill (in a plan that is valid for the current trees)? */
+export function hasSkill(id: string, skillId: string): boolean {
+  const skills = SKILL_TREES[id];
+  return skills !== undefined && (sanitize(skills, loadAllocation(id))[skillId] ?? 0) > 0;
 }
 
 export function saveAllocation(id: string, alloc: Allocation): void {

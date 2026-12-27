@@ -288,7 +288,7 @@
     </div>
   }
 
-  @if (pauseOpen() && !inventoryOpen() && !skillTreeOpen()) {
+  @if (pauseOpen() && !inventoryOpen() && !skillTreeOpen() && !statsOpen()) {
     <div class="pause" role="dialog" aria-modal="true" aria-labelledby="pause-title">
       <div class="pause-card">
         <h2 id="pause-title">Paused</h2>
@@ -313,6 +313,7 @@
             <button type="button" class="pbtn" [disabled]="seated()" (click)="openSkillTree()" [title]="seated() ? 'Not while you are at the table' : 'Spend skill points'">
               Skill Tree
             </button>
+            <button type="button" class="pbtn" (click)="statsOpen.set(true)">Stats</button>
             <button type="button" class="pbtn danger" (click)="quit()">Quit</button>
           </div>
           @if (seated()) {
@@ -321,6 +322,10 @@
         }
       </div>
     </div>
+  }
+
+  @if (statsOpen()) {
+    <div class="pause"><app-stats-panel [stats]="stats()" (closed)="statsOpen.set(false)" /></div>
   }
 
   @if (skillTreeOpen()) {

@@ -217,6 +217,12 @@ export class PokerGame implements IPokerGame {
   private swagger: number | null = null;
   /** The human bet or raised in the current hand (for "caught bluffing"). */
   private humanAggressive = false;
+  /** Smooth Bluff (Con Artist skill): the human's bluffs don't fill the Tilt Monster's bar. */
+  private smoothBluff = false;
+  /** The human's latest bet or raise of this hand was made with a weak hand (weak in the sense of Read). */
+  private humanBluffing = false;
+  /** Smooth Bluff was already announced in this hand. */
+  private smoothTold = false;
 
   constructor(private events: PokerEvents, private ais: Record<AISeatId, PokerAI>, options?: Partial<PokerOptions>) {
     this.o = { ...defaultOptions(), ...(options ?? {}) };
@@ -262,7 +268,7 @@ export class PokerGame implements IPokerGame {
     );
   }
 
-  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean }): void {
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean }): void {
     if (this.disposed) throw new Error('game disposed');
     if (this.phase !== 'away' && this.phase !== 'finished') throw new Error('already seated');
     // a completely fresh tournament
@@ -283,6 +289,7 @@ export class PokerGame implements IPokerGame {
     this.readOwned = options?.read === true;
     this.readPeek = null;
     this.swagger = options?.swagger ? 0 : null;
+    this.smoothBluff = options?.smoothBluff === true;
     this.paused = false;
     this.pausedClock = false;
     this.foxSwaps = 0;
@@ -527,6 +534,8 @@ export class PokerGame implements IPokerGame {
     this.handLive = true;
     this.humanFolded = false;
     this.humanAggressive = false;
+    this.humanBluffing = false;
+    this.smoothTold = false;
     this.phase = 'dealing';
     this.message = 'Dealing...';
     if (newLevel) {
@@ -662,8 +671,12 @@ export class PokerGame implements IPokerGame {
   private act(seat: SeatId, action: PlayerAction, wasOpening: boolean): void {
     const eng = this.engine!;
     const lastAggr = eng.buildContext(seat).lastAggressor; // who was the aggressor before this action
+    const weak = seat === 'player' && this.handStrength('player') === 'weak'; // judged on the board he acted on
     const rec = eng.applyAction(seat, action);
-    if (seat === 'player' && rec.kind === 'raise') this.humanAggressive = true;
+    if (seat === 'player' && rec.kind === 'raise') {
+      this.humanAggressive = true;
+      this.humanBluffing = weak;
+    }
     const text = actionText(rec, wasOpening);
     this.lastAction[seat] = text;
     this.events.action(seat, rec, text);
@@ -674,16 +687,26 @@ export class PokerGame implements IPokerGame {
 
   private nameOf(s: SeatId): string { return s === 'player' ? 'You' : SEAT_NAME[s]; }
 
+  /** Smooth Bluff: `cause` is the human and what the Tilt Monster is about to resent is a bluff, so it does not count. */
+  private smoothedOver(cause: SeatId): boolean {
+    if (!this.smoothBluff || cause !== 'player' || !this.humanBluffing) return false;
+    if (!this.smoothTold) {
+      this.smoothTold = true;
+      this.events.smoothBluff?.();
+    }
+    return true;
+  }
+
   /** Bar changes caused by a single action: being re-raised and being bullied off a pot. */
   private tiltOnAction(seat: SeatId, rec: ActionRecord, lastAggr: SeatId | null): void {
     const eng = this.engine;
     if (!eng || !eng.has(TILT_SEAT)) return;
     const t = eng.seatView(TILT_SEAT);
     if (seat === TILT_SEAT) {
-      if (rec.kind === 'fold' && rec.street !== 'preflop' && t.total > 0 && lastAggr && lastAggr !== TILT_SEAT) {
+      if (rec.kind === 'fold' && rec.street !== 'preflop' && t.total > 0 && lastAggr && lastAggr !== TILT_SEAT && !this.smoothedOver(lastAggr)) {
         this.meter.add(TILT.foldAfterInvest, lastAggr, `Bullied off the pot by ${this.nameOf(lastAggr)}`);
       }
-    } else if (rec.kind === 'raise' && !t.folded) {
+    } else if (rec.kind === 'raise' && !t.folded && !this.smoothedOver(seat)) {
       if (lastAggr === TILT_SEAT) this.meter.add(TILT.reraised, seat, `Raised by ${this.nameOf(seat)}`);
       else this.meter.add(TILT.pressure, seat, `Pushed around by ${this.nameOf(seat)}`);
     }
@@ -700,14 +723,16 @@ export class PokerGame implements IPokerGame {
         const net = got - v.total;
         const sd = res.showdown.find(r => r.seat === TILT_SEAT);
         const main = res.winners.filter(w => w.seat !== TILT_SEAT).sort((a, b) => b.won - a.won)[0];
-        if (net < 0 && sd && main) {
+        // a bluff that got there (the human ended up with a real hand) is an ordinary loss for him
+        const angers = net < 0 && main !== undefined && !(main.seat === 'player' && this.humanBluffing && this.handStrength('player') === 'weak' && this.smoothedOver('player'));
+        if (net < 0 && sd && main && angers) {
           const lost = -net;
           let d = TILT.loseBase + TILT.loseScale * Math.min(1, lost / Math.max(TILT.loseMinStack, this.tiltStart));
           const strong = categoryOf(evaluate([sd.hole[0], sd.hole[1], ...eng.board])) >= 2;
           if (strong) d *= TILT.badBeatMult;
           this.meter.add(d, main.seat, `${strong ? 'Bad beat by' : 'Beaten by'} ${this.nameOf(main.seat)}`);
           if (v.allIn) this.meter.add(TILT.allInLossExtra, main.seat, `Lost an all-in to ${this.nameOf(main.seat)}`);
-        } else if (net < 0 && !sd && main && -net >= TILT.lostPotMinChips) {
+        } else if (net < 0 && !sd && main && -net >= TILT.lostPotMinChips && angers) {
           const d = TILT.lostPotBase + TILT.lostPotScale * Math.min(1, -net / Math.max(TILT.loseMinStack, this.tiltStart));
           this.meter.add(d, main.seat, `Lost a pot to ${this.nameOf(main.seat)}`);
         } else if (net > 0) {

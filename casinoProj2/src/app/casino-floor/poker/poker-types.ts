@@ -376,6 +376,8 @@ export interface PokerEvents {
   cardSwap?(thief: SeatId, victim: SeatId, taken: Card, given: Card): void;
   /** The human's Swagger changed (new level 0..100, the change, and why, e.g. "Won without a showdown"). */
   swagger?(level: number, delta: number, reason: string): void;
+  /** The Hustler's Smooth Bluff skill just kept a bluff from angering the Tilt Monster (at most once per hand). */
+  smoothBluff?(): void;
   /** The tournament is over for the human: he won, busted out, or was shot. Fired exactly once per tournament (never on standUp). The wallet is credited by the UI from `humanPrize`. */
   tournamentOver(result: TournamentResult): void;
   /** The Tilt Monster's bar changed. `level` is the new value 0..1, `delta` the change (negative = he calmed down), `cause` who/what moved it (null = time passing), `reason` a short caption, e.g. "Beaten by You". */
@@ -416,7 +418,7 @@ export interface IPokerGame {
    * Starts a new tournament: the human takes the chair, all six start with STARTING_STACK, level 1 begins, the first hand is dealt.
    * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
-  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean }): void;
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean }): void;
   /** Read (see ReadState) one opponent: returns what his hand looks like, or null when it can't be used now. */
   useRead(seat: SeatId): ReadStrength | null;
   /** Pauses / resumes the whole game: timers stop where they are and carry on from there, the blind clock stops too. */

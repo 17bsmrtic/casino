@@ -41,8 +41,11 @@ import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tourna
 import { LoadingService } from '../shared/loading.service';
 import { InventoryComponent } from './inventory.component';
 import { GAMBLERS, loadSelectedGambler } from '../character-select/characters';
+import { hasSkill } from '../character-select/skill-trees';
 import { SkillTreeComponent } from '../character-select/skill-tree.component';
 import { AVOIDANCE, BODY_ARMOR, ItemDef, XRAY_GLASSES } from './items';
+import { blankStats } from './stats';
+import { StatsPanelComponent } from './stats-panel.component';
 import { TournamentHudComponent } from './poker/tournament-hud.component';
 import { ordinal } from './poker/tournament-util';
 
@@ -109,7 +112,7 @@ function saveFlag(key: string, on: boolean): void {
 @Component({
   selector: 'app-casino-floor',
   standalone: true,
-  imports: [RouterLink, DecimalPipe, Blackjack3dComponent, FruitWheelComponent, TournamentHudComponent, TournamentDialogsComponent, InventoryComponent, SkillTreeComponent],
+  imports: [RouterLink, DecimalPipe, Blackjack3dComponent, FruitWheelComponent, TournamentHudComponent, TournamentDialogsComponent, InventoryComponent, SkillTreeComponent, StatsPanelComponent],
   templateUrl: './casino-floor.component.html',
   styleUrl: './casino-floor.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -179,6 +182,9 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly pauseOpen = signal(false);
   protected readonly optionsOpen = signal(false);
   protected readonly skillTreeOpen = signal(false);
+  /** The Stats sheet, and the player's stats: +0% each until something raises them. */
+  protected readonly statsOpen = signal(false);
+  protected readonly stats = signal(blankStats());
   protected readonly quitConfirm = signal(false);
 
   /* ---- Read and Swagger ---- */
@@ -407,6 +413,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
               }),
             playerKilled: () => this.zone.run(() => this.onPlayerKilled()),
             swagger: (level, delta, reason) => this.zone.run(() => this.onSwagger(level, delta, reason)),
+            smoothBluff: () => this.zone.run(() => this.pushLog('result', 'You', 'Smooth Bluff: the Tilt Monster stays calm')),
           },
         });
         this.scene.setChips(this.wallet.bankroll());
@@ -456,10 +463,11 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected onKey(event: KeyboardEvent): void {
     if (this.activeGame()) return; // the open game handles its own keys (Escape stands up)
     if (event.code === 'Escape') {
-      // Esc backs out one layer at a time: leave confirmation, skill tree, options, inventory, quit question, the pause menu;
+      // Esc backs out one layer at a time: leave confirmation, skill tree, stats, options, inventory, quit question, the pause menu;
       // with nothing open it pauses the game
       if (this.leaveConfirm()) this.leaveConfirm.set(false);
       else if (this.skillTreeOpen()) this.skillTreeOpen.set(false);
+      else if (this.statsOpen()) this.statsOpen.set(false);
       else if (this.optionsOpen()) this.optionsOpen.set(false);
       else if (this.inventoryOpen()) this.inventoryOpen.set(false);
       else if (this.quitConfirm()) this.quitConfirm.set(false);
@@ -540,7 +548,9 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       const armor = this.ownedItems().some((i) => i?.id === BODY_ARMOR.id);
       const avoidance = this.ownedPerks().some((i) => i?.id === AVOIDANCE.id);
       const xray = this.ownedItems().some((i) => i?.id === XRAY_GLASSES.id);
-      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray, this.isHustler));
+      // skills are read when he sits down: the tree can't be changed at the table
+      const smoothBluff = hasSkill(this.gambler.id, 'smooth-bluff');
+      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray, this.isHustler, smoothBluff));
     } catch (error) {
       console.error('The tournament could not start', error);
     }
@@ -639,6 +649,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
 
   protected resume(): void {
     this.skillTreeOpen.set(false);
+    this.statsOpen.set(false);
     this.optionsOpen.set(false);
     this.quitConfirm.set(false);
     this.inventoryOpen.set(false);

@@ -32,4 +32,5 @@ export const SKILL_ICONS: Readonly<Record<SkillIcon, string>> = {
   puppet: 'M8 2h16v3H8ZM9 5h2v8H9Zm12 0h2v8h-2Zm-6 0h2v5h-2ZM16 10a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm-4 7h8l2 6h-3v7h-2v-6h-2v6h-2v-7h-3Z',
   whisper: 'M4 9c0-3 3-5 7-5s7 2 7 5-3 5-7 5h-2l-4 3 1-4c-1-1-2-2-2-4Zm16 3c4 0 8 2 8 6 0 2-1 3-2 4l1 4-4-3h-3c-4 0-7-2-7-5Z',
   handshake: 'M2 10l6-3 6 3 4-2 4 2 6-3 2 2v8l-5 4-6 5c-1 1-3 1-4 0l-8-6-5-4Zm9 4 7 6 2-2-6-5Z',
+  wink: 'M16 3a13 13 0 1 0 0 26 13 13 0 0 0 0-26ZM8 12h6v2H8ZM21 11a2 2 0 1 1 0 4 2 2 0 0 1 0-4ZM10 19c4 3 9 2 12-2l1 2c-3 6-10 7-14 2Z',
 };
