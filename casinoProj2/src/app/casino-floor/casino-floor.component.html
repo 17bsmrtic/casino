@@ -86,21 +86,13 @@
       }
     </aside>
     <section class="table-hud" aria-label="Table status">
-      <p class="message" aria-live="polite">{{ message() }}</p>
       @if (waitingFor(); as who) {
         <p class="waiting">
           Waiting for {{ who }}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
         </p>
+      } @else {
+        <p class="message" aria-live="polite">{{ message() }}</p>
       }
-      <div class="board" aria-label="Community cards">
-        @for (c of boardSlots(); track $index) {
-          @if (c) {
-            <div class="pcard" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></div>
-          } @else {
-            <div class="pcard ghost"></div>
-          }
-        }
-      </div>
       <p class="meta">
         <span>Pot <strong>{{ pot() | number }}</strong></span>
         <span class="street">{{ streetLabel() }}</span>
@@ -156,6 +148,7 @@
             <div class="pcard big" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></div>
           }
         </div>
+        <div class="hud-side">
         @if (xrayPeek(); as peek) {
           <div class="xray-peek" role="status" [attr.aria-label]="'X-Ray: ' + peek.name + ' holds ' + peek.cards[0].rank + peek.cards[0].suit + ' and ' + peek.cards[1].rank + peek.cards[1].suit">
             <span class="xray-who"><img src="assets/items/xray-glasses.svg" alt="" />{{ peek.name }}</span>
@@ -205,6 +198,7 @@
           <div [class.short]="stackShort()"><dt>Your stack</dt><dd>{{ tableStack() | number }}@if (stackBB(); as bb) { <small>{{ bb }}</small> }</dd></div>
           <div><dt>To call</dt><dd>{{ toCall() | number }}</dd></div>
         </dl>
+        </div>
       </div>
 
       @if (myTurn()) {

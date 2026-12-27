@@ -1,21 +1,17 @@
 import * as THREE from 'three';
+import { drawCardBack, drawCardFace } from './poker/card-art';
 import {
   ActionRecord,
   Card,
   EliminationKind,
   KILL_TIMELINE,
   PokerSnapshot,
-  RANK_CHARS,
   SEAT_CHAIR,
   SEAT_ORDER,
-  SUIT_CHARS,
   SeatId,
   SeatState,
   ShowdownResult,
   Street,
-  isRedSuit,
-  rankOf,
-  suitOf,
 } from './poker/poker-types';
 import { ChipCarry, ChipPile, ChipSet } from './poker/poker-chips';
 import type { ArmRig } from './poker/poker-arms';
@@ -42,9 +38,11 @@ export interface PokerTableGeometry {
 
 const CARD_W = 0.063;
 const CARD_H = 0.088;
-const SCALE_BOARD = 1.58;
-const SCALE_HOLE = 1.25;
-const BOARD_SPACING = 0.15;
+/** Tones the printed colours down for the strong lamp over the table (linear r, g, b). */
+const CARD_TINT = new THREE.Color(0.36, 0.335, 0.3);
+const SCALE_BOARD = 1.93;
+const SCALE_HOLE = 1.42;
+const BOARD_SPACING = 0.155;
 const BOARD_Z = 0.05;
 
 /** The decorative stacks of the quiet table: everybody starts a tournament with STARTING_STACK (200). */
@@ -193,165 +191,6 @@ function roundedRect(g: CanvasRenderingContext2D, x: number, y: number, w: numbe
   g.lineTo(x, y + r);
   g.arcTo(x, y, x + r, y, r);
   g.closePath();
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Card textures                                                             */
-/* -------------------------------------------------------------------------- */
-
-
-/** Pip columns (x) on a 256 px wide face. */
-const PIP_COLS = { L: 86, C: 128, R: 170 };
-/** Pip positions as [column, row 0..1] for the ranks 2 .. 10 (index 0 = deuce). */
-const PIPS: ReadonlyArray<ReadonlyArray<readonly ['L' | 'C' | 'R', number]>> = [
-  [['C', 0], ['C', 1]],
-  [['C', 0], ['C', 0.5], ['C', 1]],
-  [['L', 0], ['R', 0], ['L', 1], ['R', 1]],
-  [['L', 0], ['R', 0], ['C', 0.5], ['L', 1], ['R', 1]],
-  [['L', 0], ['R', 0], ['L', 0.5], ['R', 0.5], ['L', 1], ['R', 1]],
-  [['L', 0], ['R', 0], ['C', 0.25], ['L', 0.5], ['R', 0.5], ['L', 1], ['R', 1]],
-  [['L', 0], ['R', 0], ['C', 0.25], ['L', 0.5], ['R', 0.5], ['C', 0.75], ['L', 1], ['R', 1]],
-  [['L', 0], ['R', 0], ['L', 0.33], ['R', 0.33], ['C', 0.5], ['L', 0.67], ['R', 0.67], ['L', 1], ['R', 1]],
-  [['L', 0], ['R', 0], ['C', 0.17], ['L', 0.33], ['R', 0.33], ['L', 0.67], ['R', 0.67], ['C', 0.83], ['L', 1], ['R', 1]],
-];
-
-/**
- * A real playing-card face (poker deck style): rank and suit in two opposite corners, a bit larger than on a bridge deck
- * so they can be made out across the table; pips laid out as on a real card (the lower half upside down), a big suit on
- * an ace, a framed double-ended letter on the court cards.
- */
-function drawCardFace(card: Card): HTMLCanvasElement {
-  const W = 256;
-  const H = 358;
-  const [canvas, g] = makeCanvas(W, H);
-  g.fillStyle = '#fdfbf4';
-  roundedRect(g, 2, 2, W - 4, H - 4, 18);
-  g.fill();
-  g.strokeStyle = '#cfc8b6';
-  g.lineWidth = 3;
-  g.stroke();
-
-  const red = isRedSuit(card);
-  const color = red ? '#a50012' : '#000000';
-  const rank = rankOf(card);
-  const label = rank === 8 ? '10' : RANK_CHARS[rank];
-  const suit = SUIT_CHARS[suitOf(card)];
-  g.fillStyle = color;
-  g.strokeStyle = color;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.lineJoin = 'round';
-  // every rank and suit is filled and outlined in its own colour: thicker, darker strokes that still read across the table
-  const ink = (text: string, x: number, y: number, weight = 4) => {
-    g.lineWidth = weight;
-    g.fillText(text, x, y);
-    g.strokeText(text, x, y);
-  };
-
-  // a glyph, upside down when it sits in the lower half (as printed on real cards)
-  const glyph = (text: string, x: number, y: number, font: string, flip: boolean) => {
-    g.save();
-    g.translate(x, y);
-    if (flip) g.rotate(Math.PI);
-    g.font = font;
-    ink(text, 0, 0);
-    g.restore();
-  };
-
-  // corner indices: top left, and bottom right turned round
-  const corner = () => {
-    g.save();
-    if (label.length > 1) {
-      g.translate(32, 44);
-      g.scale(0.78, 1);
-      g.font = '700 62px Georgia, serif';
-      ink(label, 0, 0, 5);
-    } else {
-      g.font = '700 62px Georgia, serif';
-      ink(label, 32, 46, 5);
-    }
-    g.restore();
-    g.font = '50px Georgia, serif';
-    ink(suit, 32, 96, 3);
-  };
-  corner();
-  g.save();
-  g.translate(W, H);
-  g.rotate(Math.PI);
-  corner();
-  g.restore();
-
-  if (rank >= 9 && rank <= 11) {
-    // court card: a framed panel with the letter at both ends and a suit beside each
-    g.fillStyle = red ? '#f8e9e4' : '#ecebe6';
-    roundedRect(g, 66, 58, 124, 242, 8);
-    g.fill();
-    g.lineWidth = 3;
-    g.stroke();
-    g.fillStyle = color;
-    g.save();
-    g.beginPath();
-    g.moveTo(70, 179);
-    g.lineTo(186, 179);
-    g.lineWidth = 1.5;
-    g.stroke();
-    g.restore();
-    glyph(label, 116, 118, '700 76px Georgia, serif', false);
-    glyph(suit, 162, 84, '36px Georgia, serif', false);
-    glyph(label, 140, 240, '700 76px Georgia, serif', true);
-    glyph(suit, 94, 274, '36px Georgia, serif', true);
-  } else if (rank === 12) {
-    // ace: one big suit
-    g.font = (suitOf(card) === 0 ? '170px' : '140px') + ' Georgia, serif'; // the ace of spades is the big one
-    ink(suit, W / 2, H / 2 + 6, 4);
-  } else {
-    for (const [col, row] of PIPS[rank]) {
-      const y = 70 + row * 218;
-      glyph(suit, PIP_COLS[col], y, '54px Georgia, serif', row > 0.55);
-    }
-  }
-  return canvas;
-}
-
-function drawCardBack(): HTMLCanvasElement {
-  const W = 160;
-  const H = 224;
-  const [canvas, g] = makeCanvas(W, H);
-  g.fillStyle = '#fbf8ee';
-  roundedRect(g, 2, 2, W - 4, H - 4, 14);
-  g.fill();
-  g.fillStyle = '#7a1d2e';
-  roundedRect(g, 10, 10, W - 20, H - 20, 8);
-  g.fill();
-  g.save();
-  roundedRect(g, 10, 10, W - 20, H - 20, 8);
-  g.clip();
-  g.strokeStyle = 'rgba(233,196,106,0.55)';
-  g.lineWidth = 2;
-  for (let i = -H; i < W + H; i += 20) {
-    g.beginPath();
-    g.moveTo(i, 0);
-    g.lineTo(i + H, H);
-    g.moveTo(i, H);
-    g.lineTo(i + H, 0);
-    g.stroke();
-  }
-  g.restore();
-  g.strokeStyle = '#e9c46a';
-  g.lineWidth = 3;
-  roundedRect(g, 10, 10, W - 20, H - 20, 8);
-  g.stroke();
-  g.fillStyle = '#7a1d2e';
-  g.beginPath();
-  g.ellipse(W / 2, H / 2, 30, 44, 0, 0, Math.PI * 2);
-  g.fill();
-  g.stroke();
-  g.fillStyle = '#e9c46a';
-  g.font = '700 38px Georgia, serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText('♠', W / 2, H / 2 + 2);
-  return canvas;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -602,6 +441,8 @@ export class PokerTableView {
   private readonly backTex: THREE.CanvasTexture;
   private readonly backMat: THREE.MeshLambertMaterial;
   private readonly faceMats: Array<THREE.MeshLambertMaterial | undefined> = [];
+  private nextFace = 0;
+  private faceWait = 0;
   private readonly maxAniso: number;
 
   private readonly board: CardSlot[] = [];
@@ -722,8 +563,8 @@ export class PokerTableView {
     // the player's own cards lie further in, so the chips in front of them are in the camera's view
     {
       const f = this.frame.player;
-      this.layout.player.cardX = f.ox + 1.42 * f.s;
-      this.layout.player.cardZ = f.oz + 1.42 * f.c;
+      this.layout.player.cardX = f.ox + 1.31 * f.s;
+      this.layout.player.cardZ = f.oz + 1.31 * f.c;
     }
 
     // ---- shared card assets -------------------------------------------------
@@ -731,7 +572,7 @@ export class PokerTableView {
     this.backTex = this.own(new THREE.CanvasTexture(drawCardBack()));
     this.backTex.colorSpace = THREE.SRGBColorSpace;
     this.backTex.anisotropy = maxAnisotropy;
-    this.backMat = this.own(new THREE.MeshLambertMaterial({ map: this.backTex, color: 0xdedad0 }));
+    this.backMat = this.own(new THREE.MeshLambertMaterial({ map: this.backTex, color: CARD_TINT, alphaTest: 0.5 }));
 
     for (let i = 0; i < 5; i++) {
       const slot = new CardSlot(this.cardGeo, this.backMat);
@@ -886,6 +727,7 @@ export class PokerTableView {
 
   /** Call every frame with the frame time in seconds. */
   update(dt: number): void {
+    this.prepareFaces();
     this.time += dt;
     for (let i = 0; i < this.allSlots.length; i++) this.allSlots[i].step(dt);
 
@@ -1124,7 +966,8 @@ export class PokerTableView {
     const show = this.idle ? undefined : this.shows[seat];
     const allIn = !!show && record.amount > 0 && record.allIn && (record.kind === 'raise' || record.kind === 'call');
     const timing = allIn && show ? show.allIn() : null;
-    this.bubbles[seat].show(timing?.line ?? text, timing?.line ? 2.8 : 2.5);
+    // no bubble for the human: it would open right in front of his own eyes and fill the screen (the HUD tells him what he did)
+    if (seat !== 'player') this.bubbles[seat].show(timing?.line ?? text, timing?.line ? 2.8 : 2.5);
     if (this.idle) return;
     if (record.amount > 0) this.startChips(seat, Math.floor(record.amount), timing);
     else if (record.kind === 'check' && (show || this.arms[seat])) this.startGesture(seat, 'check', show);
@@ -1407,6 +1250,13 @@ export class PokerTableView {
     return obj;
   }
 
+  /** Draws the 52 faces ahead of time, one every few frames, so that no card has to be drawn while it is being dealt. */
+  private prepareFaces(): void {
+    if (this.nextFace >= 52 || ++this.faceWait < 4) return;
+    this.faceWait = 0;
+    this.faceMaterial(this.nextFace++);
+  }
+
   private faceMaterial(card: Card): THREE.MeshLambertMaterial {
     let m = this.faceMats[card];
     if (!m) {
@@ -1414,8 +1264,8 @@ export class PokerTableView {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = this.maxAniso;
       // matte card stock: lit like the table but with no glare (at the low angle you see the board at, any shine
-      // washes the ink out), a little below white so the lamp over the middle can't burn the cards out
-      m = new THREE.MeshLambertMaterial({ map: tex, color: 0xdedad0 });
+      // washes the ink out), and toned down so the lamp over the table can't burn the aged paper white and the deep red orange
+      m = new THREE.MeshLambertMaterial({ map: tex, color: CARD_TINT, alphaTest: 0.5 });
       this.faceMats[card] = m;
     }
     return m;
@@ -1517,7 +1367,7 @@ export class PokerTableView {
         (idx - 2) * BOARD_SPACING,
         this.TOP + 0.007,
         BOARD_Z,
-        (idx - 2) * 0.03,
+        0, // laid out dead straight
         SCALE_BOARD,
         true,
         fresh * 0.2,
@@ -1545,7 +1395,7 @@ export class PokerTableView {
     for (let c = 0; c < 2; c++) {
       const slot = slots[c];
       const card = st.hole ? st.hole[c] : -1;
-      const x = l.cardX + (c === 0 ? -0.045 : 0.045);
+      const x = l.cardX + (c === 0 ? -0.051 : 0.051);
       const yaw = c === 0 ? 0.1 : -0.1;
       if (!slot.shown) {
         this.put(slot, card, faceUp, x, this.TOP + 0.007, l.cardZ, yaw, SCALE_HOLE, true, (c * 5 + order) * 0.11, true, 0.55, false);
@@ -1567,7 +1417,7 @@ export class PokerTableView {
         slot,
         hole[c],
         true,
-        l.cardX + (c === 0 ? -0.045 : 0.045),
+        l.cardX + (c === 0 ? -0.051 : 0.051),
         this.TOP + 0.007,
         l.cardZ,
         c === 0 ? 0.1 : -0.1,
@@ -2165,7 +2015,7 @@ export class PokerTableView {
           slots[c],
           -1,
           false,
-          l.cardX + (c === 0 ? -0.045 : 0.045),
+          l.cardX + (c === 0 ? -0.051 : 0.051),
           this.TOP + 0.007,
           l.cardZ,
           c === 0 ? 0.1 : -0.1,

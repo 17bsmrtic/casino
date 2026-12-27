@@ -272,10 +272,6 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     const hole = this.swapHold() ?? this.me()?.hole;
     return hole ? [faceOf(hole[0]), faceOf(hole[1])] : [];
   });
-  protected readonly boardSlots = computed<Array<CardFace | null>>(() => {
-    const board = this.snap()?.board ?? [];
-    return [0, 1, 2, 3, 4].map((i) => (i < board.length ? faceOf(board[i]) : null));
-  });
 
   protected readonly legal = computed(() => this.snap()?.legal ?? null);
   protected readonly myTurn = computed(
@@ -353,15 +349,16 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
         this.scene = new CasinoFloorScene(canvas, {
           onPrompt: (text) => this.zone.run(() => this.prompt.set(text)),
           onTouch: () => this.zone.run(() => this.showHelp.set(false)),
-          onLock: (locked) =>
+          onLock: (locked, byGame) =>
             this.zone.run(() => {
-              // Escape while walking only releases the mouse (no key event): that is the moment to show the inventory
+              // Escape while walking only releases the mouse (no key event): that is the moment to show the pause menu
+              // (byGame: sitting down let go of the mouse, nobody pressed Escape)
               const released = !locked && this.locked();
               this.locked.set(locked);
               if (locked) {
                 this.showHelp.set(false);
                 this.inventoryOpen.set(false);
-              } else if (released && !this.seated() && !this.dialogOpen() && !this.activeGame() && !this.inventoryOpen()) {
+              } else if (released && !byGame && !this.seated() && !this.dialogOpen() && !this.activeGame() && !this.inventoryOpen()) {
                 this.openPause();
               }
             }),

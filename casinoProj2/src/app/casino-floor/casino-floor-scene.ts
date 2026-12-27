@@ -34,7 +34,8 @@ export interface FloorCallbacks {
   /** Text to show when the player can interact with something, or null. */
   onPrompt(text: string | null): void;
   /** True while the mouse is captured for looking around. */
-  onLock(locked: boolean): void;
+  /** The mouse was captured / let go. `byGame`: the game let go of it itself (sitting down), the player did not press Escape. */
+  onLock(locked: boolean, byGame: boolean): void;
   /** Called when a finger first touches the view (touch screens never lock the pointer). */
   onTouch?(): void;
   /** Poker table events for the HUD (every callback arrives from the render loop, outside Angular's zone). */
@@ -62,7 +63,7 @@ export type FloorTarget = 'blackjack' | 'fruit' | 'poker';
 
 /** How much faster the table animates while a folded hand is fast-forwarded. */
 const SKIP_VIEW_SPEED = 8;
-const EYE_HEIGHT = 1.65;
+const EYE_HEIGHT = 1.8;
 const PLAYER_RADIUS = 0.35;
 const WALK_SPEED = 3.2;
 const RUN_SPEED = 5.6;
@@ -76,11 +77,16 @@ const SIT_POS = new THREE.Vector3(0, 1.3, -4.6);
 const FRUIT_POS = new THREE.Vector3(-4.0, 0, -6.3); // the fruit wheel station, left of the blackjack table
 const FRUIT_VIEW = new THREE.Vector3(-4.0, 1.7, -3.4);
 
-/** Seated at the poker table: eye height, and how far behind the chair centre (towards the doorway) the eyes sit. */
-const POKER_EYE_Y = 1.37;
+/**
+ * Seated at the poker table: a tall player leaning over the rail. Eye height, and how far behind the chair centre (towards the
+ * doorway) the eyes sit (negative = leaning in). Together they look down on the board cards at about 31 degrees.
+ */
+const POKER_EYE_Y = 1.76;
 /** Seated at the poker table the view narrows a little (a zoom), so the cards in the middle of the table are easy to read. */
 const POKER_ZOOM = 0.8;
-const POKER_EYE_BACK = 0.07;
+const POKER_EYE_BACK = -0.12;
+/** Where the seated view starts out: the board in the lower middle, the faces across the table still in the picture. */
+const POKER_PITCH = -0.35;
 /** Where the player lands when standing up: behind the chair, facing the table. */
 const POKER_STAND_BACK = 1.3;
 
@@ -370,7 +376,10 @@ export class CasinoFloorScene {
     if (!target || this.sit) return null;
     this.keys.clear();
     this.touchMove.set(0, 0);
-    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    if (document.pointerLockElement === this.canvas) {
+      this.releasingLock = true;
+      document.exitPointerLock();
+    }
     this.cb.onPrompt(null);
     this.prompt = null;
     this.target = null;
@@ -537,7 +546,7 @@ export class CasinoFloorScene {
       yaw: this.yaw,
       pitch: this.pitch,
       yawTo: 0,
-      pitchTo: -0.2,
+      pitchTo: POKER_PITCH,
       done: () => this.onSeatedAtPoker(),
     };
   }
@@ -547,7 +556,7 @@ export class CasinoFloorScene {
     this.seated = true;
     this.satDown = false;
     this.yaw = 0;
-    this.pitch = -0.2;
+    this.pitch = POKER_PITCH;
     this.startGame();
     this.cb.poker?.seated(true);
     this.pokerView?.onDealer(`Welcome to the table! The freeze-out costs ${this.pokerEntryFee()} chips.`);
@@ -1033,9 +1042,14 @@ export class CasinoFloorScene {
     this.dragging = false;
   };
 
+  /** Set while the game itself is letting go of the mouse, so that is not mistaken for the Escape key. */
+  private releasingLock = false;
+
   private readonly onLockChange = (): void => {
     this.locked = document.pointerLockElement === this.canvas;
-    this.cb.onLock(this.locked);
+    const byGame = !this.locked && this.releasingLock;
+    this.releasingLock = false;
+    this.cb.onLock(this.locked, byGame);
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
@@ -2565,8 +2579,10 @@ export class CasinoFloorScene {
     fg.fillText("TEXAS HOLD'EM", 512, 420);
     fg.font = '400 28px Georgia, serif';
     fg.fillText('FREEZE-OUT  -  BLINDS RISE', 512, 468);
-    fg.lineWidth = 3;
-    for (let i = 0; i < 5; i++) fg.strokeRect(512 + (i - 2) * 40.5 - 15, 262, 30, 42);
+    // the five card places: thin and darker than the felt, so they never compete with the edges of the cards lying on them
+    fg.strokeStyle = 'rgba(5,28,19,0.55)';
+    fg.lineWidth = 2;
+    for (let i = 0; i < 5; i++) fg.strokeRect(512 + (i - 2) * 41.8 - 18, 258, 36, 50);
     const felt = this.add(
       new THREE.CircleGeometry(1, 64),
       this.own(new THREE.MeshStandardMaterial({ map: this.texture(fc), roughness: 0.95 })),
