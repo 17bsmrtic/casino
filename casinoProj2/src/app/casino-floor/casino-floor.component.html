@@ -313,7 +313,7 @@
             <button type="button" class="pbtn" [disabled]="seated()" (click)="openSkillTree()" [title]="seated() ? 'Not while you are at the table' : 'Spend skill points'">
               Skill Tree
             </button>
-            <button type="button" class="pbtn" (click)="statsOpen.set(true)">Stats</button>
+            <button type="button" class="pbtn" (click)="openStats()">Stats</button>
             <button type="button" class="pbtn danger" (click)="quit()">Quit</button>
           </div>
           @if (seated()) {

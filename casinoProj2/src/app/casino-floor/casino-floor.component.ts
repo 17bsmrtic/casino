@@ -41,7 +41,7 @@ import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tourna
 import { LoadingService } from '../shared/loading.service';
 import { InventoryComponent } from './inventory.component';
 import { GAMBLERS, loadSelectedGambler } from '../character-select/characters';
-import { hasSkill } from '../character-select/skill-trees';
+import { hasSkill, skillStats } from '../character-select/skill-trees';
 import { SkillTreeComponent } from '../character-select/skill-tree.component';
 import { AVOIDANCE, BODY_ARMOR, ItemDef, XRAY_GLASSES } from './items';
 import { blankStats } from './stats';
@@ -182,7 +182,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   protected readonly pauseOpen = signal(false);
   protected readonly optionsOpen = signal(false);
   protected readonly skillTreeOpen = signal(false);
-  /** The Stats sheet, and the player's stats: +0% each until something raises them. */
+  /** The Stats sheet, and the player's stats: +0% each, raised by skills. */
   protected readonly statsOpen = signal(false);
   protected readonly stats = signal(blankStats());
   protected readonly quitConfirm = signal(false);
@@ -549,8 +549,9 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       const avoidance = this.ownedPerks().some((i) => i?.id === AVOIDANCE.id);
       const xray = this.ownedItems().some((i) => i?.id === XRAY_GLASSES.id);
       // skills are read when he sits down: the tree can't be changed at the table
+      this.stats.set(skillStats(this.gambler.id));
       const smoothBluff = hasSkill(this.gambler.id, 'smooth-bluff');
-      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray, this.isHustler, smoothBluff));
+      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray, this.isHustler, smoothBluff, this.stats().bluff));
     } catch (error) {
       console.error('The tournament could not start', error);
     }
@@ -662,6 +663,11 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     // the trees can't be changed at the table (in the chair)
     if (this.seated()) return;
     this.skillTreeOpen.set(true);
+  }
+
+  protected openStats(): void {
+    this.stats.set(skillStats(this.gambler.id));
+    this.statsOpen.set(true);
   }
 
   protected quit(): void {

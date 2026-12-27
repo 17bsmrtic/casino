@@ -418,7 +418,7 @@ export interface IPokerGame {
    * Starts a new tournament: the human takes the chair, all six start with STARTING_STACK, level 1 begins, the first hand is dealt.
    * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
-  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean }): void;
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean; bluff?: number }): void;
   /** Read (see ReadState) one opponent: returns what his hand looks like, or null when it can't be used now. */
   useRead(seat: SeatId): ReadStrength | null;
   /** Pauses / resumes the whole game: timers stop where they are and carry on from there, the blind clock stops too. */

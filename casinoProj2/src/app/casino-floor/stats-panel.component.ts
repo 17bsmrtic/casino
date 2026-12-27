@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { PlayerStats, STATS, StatId, blankStats, statLabel } from './stats';
+import { PlayerStats, STATS, STAT_CAP, StatId, blankStats, statLabel } from './stats';
 
 /** The Stats sheet of the pause menu: the player's stats scrawled on a torn black page. Read only. */
 @Component({
@@ -53,6 +53,7 @@ import { PlayerStats, STATS, StatId, blankStats, statLabel } from './stats';
         </ul>
       }
 
+      <p class="cap">Every stat maxes out at {{ label(cap) }}</p>
       <button type="button" (click)="closed.emit()">Back</button>
     </section>
   `,
@@ -171,9 +172,11 @@ import { PlayerStats, STATS, StatId, blankStats, statLabel } from './stats';
     .up .value { color: #f2c94c; text-shadow: 2px 2px 0 var(--blood); }
     .down .value { color: #ff5a4a; }
 
+    .cap { margin: 0.5rem 0 0; text-align: center; font: 400 0.78rem / 1.35 var(--hand); color: rgba(236, 228, 210, 0.6); }
+
     button {
       display: block;
-      margin: 1rem auto 0.5rem;
+      margin: 0.6rem auto 0.5rem;
       padding: 0.5rem 2.2rem 0.42rem;
       font: 400 1.4rem / 1 var(--display);
       letter-spacing: 0.16em;
@@ -212,6 +215,7 @@ export class StatsPanelComponent {
 
   protected readonly groups = STATS;
   protected readonly label = statLabel;
+  protected readonly cap = STAT_CAP;
 
   protected value(id: StatId): number {
     return this.stats()[id];

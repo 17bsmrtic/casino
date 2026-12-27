@@ -219,6 +219,8 @@ export class PokerGame implements IPokerGame {
   private humanAggressive = false;
   /** Smooth Bluff (Con Artist skill): the human's bluffs don't fill the Tilt Monster's bar. */
   private smoothBluff = false;
+  /** The human's Bluff stat, 0..1: how often an AI that would have stayed in folds to a bluff instead. */
+  private bluffStat = 0;
   /** The human's latest bet or raise of this hand was made with a weak hand (weak in the sense of Read). */
   private humanBluffing = false;
   /** Smooth Bluff was already announced in this hand. */
@@ -268,7 +270,7 @@ export class PokerGame implements IPokerGame {
     );
   }
 
-  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean }): void {
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean; bluff?: number }): void {
     if (this.disposed) throw new Error('game disposed');
     if (this.phase !== 'away' && this.phase !== 'finished') throw new Error('already seated');
     // a completely fresh tournament
@@ -290,6 +292,7 @@ export class PokerGame implements IPokerGame {
     this.readPeek = null;
     this.swagger = options?.swagger ? 0 : null;
     this.smoothBluff = options?.smoothBluff === true;
+    this.bluffStat = Math.max(0, Math.min(1, (options?.bluff ?? 0) / 100));
     this.paused = false;
     this.pausedClock = false;
     this.foxSwaps = 0;
@@ -663,6 +666,10 @@ export class PokerGame implements IPokerGame {
     // a chip in: it checks when that is free and folds to any bet.
     if (seat === this.avoider && eng.has('player') && !eng.seatView('player').folded) {
       action = { kind: ctx.legal.canCheck ? 'check' : 'fold' };
+    }
+    // Bluff stat: facing the human's bluff, a player who would have called or raised sometimes loses his nerve
+    if (this.bluffStat > 0 && this.humanBluffing && ctx.lastAggressor === 'player' && !ctx.legal.canCheck && action.kind !== 'fold' && this.o.rng() < this.bluffStat) {
+      action = { kind: 'fold' };
     }
     this.act(seat, action, ctx.legal.isOpeningBet);
     this.proceed();

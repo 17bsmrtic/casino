@@ -1,6 +1,6 @@
 /**
- * The player's stats: percentage boosts, all +0% at the start. They are shown on the Stats sheet of the pause menu;
- * nothing raises them yet and the poker game does not read them yet. A new stat only needs a line in STATS.
+ * The player's stats: percentage boosts, all +0% at the start, shown on the Stats sheet of the pause menu. Skills with a `stat`
+ * raise them (skillStats in skill-trees.ts). The poker game uses Bluff; it does not read the four luck stats yet.
  */
 export type StatId = 'preflopLuck' | 'flopLuck' | 'turnLuck' | 'riverLuck' | 'bluff';
 
@@ -60,5 +60,15 @@ export const STATS: readonly StatGroup[] = [
 ];
 
 export const blankStats = (): PlayerStats => ({ preflopLuck: 0, flopLuck: 0, turnLuck: 0, riverLuck: 0, bluff: 0 });
+
+/** No stat goes above this many percent, wherever the boosts come from. The one number to change when balancing. */
+export const STAT_CAP = 40;
+
+/** Applies the cap: every total of boosts goes through here before it is shown or used. */
+export function capStats(stats: PlayerStats): PlayerStats {
+  const out = { ...stats };
+  for (const id of Object.keys(out) as StatId[]) out[id] = Math.min(STAT_CAP, out[id]);
+  return out;
+}
 
 export const statLabel = (value: number): string => `${value < 0 ? '\u2212' : '+'}${Math.abs(Math.round(value * 10) / 10)}%`;
