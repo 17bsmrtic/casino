@@ -297,6 +297,8 @@ export interface PokerSnapshot {
   read: ReadState;
   /** The Hustler's Swagger, 0..100; null when the character has no Swagger. */
   swagger: number | null;
+  /** The Hustler's Hot Streak skill: bluffs that worked since he was last caught, and his Bluff stat (percent) with it; null without the skill. */
+  hotStreak: { count: number; bluff: number; /** Overkill skill: the bonus (percent of the winnings) the next bluff that works pays; 0 below the Bluff cap. */ overkill: number } | null;
   /** The game is paused (pause menu): no timers run and the blind clock is stopped. */
   paused: boolean;
   tournament: TournamentState;
@@ -378,6 +380,10 @@ export interface PokerEvents {
   swagger?(level: number, delta: number, reason: string): void;
   /** The Hustler's Smooth Bluff skill just kept a bluff from angering the Tilt Monster (at most once per hand). */
   smoothBluff?(): void;
+  /** Hot Streak: a bluff worked ('up'), he was caught and it ended ('caught'), or Cold Blooded kept it alive ('saved'); the streak and Bluff (percent) now. */
+  hotStreak?(count: number, bluff: number, how: 'up' | 'caught' | 'saved'): void;
+  /** Overkill paid bonus chips for a bluff that worked. */
+  overkill?(chips: number): void;
   /** The tournament is over for the human: he won, busted out, or was shot. Fired exactly once per tournament (never on standUp). The wallet is credited by the UI from `humanPrize`. */
   tournamentOver(result: TournamentResult): void;
   /** The Tilt Monster's bar changed. `level` is the new value 0..1, `delta` the change (negative = he calmed down), `cause` who/what moved it (null = time passing), `reason` a short caption, e.g. "Beaten by You". */
@@ -418,7 +424,7 @@ export interface IPokerGame {
    * Starts a new tournament: the human takes the chair, all six start with STARTING_STACK, level 1 begins, the first hand is dealt.
    * Valid when phase is 'away' or 'finished' (play again); throws otherwise.
    */
-  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean; bluff?: number }): void;
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean; bluff?: number; hotStreak?: number; coldBlooded?: number; overkill?: number; bluffCap?: number }): void;
   /** Read (see ReadState) one opponent: returns what his hand looks like, or null when it can't be used now. */
   useRead(seat: SeatId): ReadStrength | null;
   /** Pauses / resumes the whole game: timers stop where they are and carry on from there, the blind clock stops too. */

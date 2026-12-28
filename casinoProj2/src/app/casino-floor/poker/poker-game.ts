@@ -221,6 +221,13 @@ export class PokerGame implements IPokerGame {
   private smoothBluff = false;
   /** The human's Bluff stat, 0..1: how often an AI that would have stayed in folds to a bluff instead. */
   private bluffStat = 0;
+  /** Hot Streak (Con Artist skill): Bluff gained per bluff that works, 0..1 (0 = not learned), the streak, and the most Bluff can reach. */
+  private streakStep = 0;
+  private streak = 0;
+  private bluffCap = 1;
+  /** Cold Blooded: chance (0..1) that being caught doesn't end the streak. Overkill: share of the winnings per 100% of Bluff above the cap, e.g. 5 = 5% per 1%. */
+  private coldBlooded = 0;
+  private overkillStep = 0;
   /** The human's latest bet or raise of this hand was made with a weak hand (weak in the sense of Read). */
   private humanBluffing = false;
   /** Smooth Bluff was already announced in this hand. */
@@ -270,7 +277,7 @@ export class PokerGame implements IPokerGame {
     );
   }
 
-  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean; bluff?: number }): void {
+  sitDown(options?: { armor?: boolean; avoidance?: boolean; xray?: boolean; read?: boolean; swagger?: boolean; smoothBluff?: boolean; bluff?: number; hotStreak?: number; coldBlooded?: number; overkill?: number; bluffCap?: number }): void {
     if (this.disposed) throw new Error('game disposed');
     if (this.phase !== 'away' && this.phase !== 'finished') throw new Error('already seated');
     // a completely fresh tournament
@@ -293,6 +300,11 @@ export class PokerGame implements IPokerGame {
     this.swagger = options?.swagger ? 0 : null;
     this.smoothBluff = options?.smoothBluff === true;
     this.bluffStat = Math.max(0, Math.min(1, (options?.bluff ?? 0) / 100));
+    this.streakStep = Math.max(0, (options?.hotStreak ?? 0) / 100);
+    this.coldBlooded = Math.max(0, Math.min(1, (options?.coldBlooded ?? 0) / 100));
+    this.overkillStep = Math.max(0, options?.overkill ?? 0);
+    this.streak = 0;
+    this.bluffCap = Math.max(0, Math.min(1, (options?.bluffCap ?? 100) / 100));
     this.paused = false;
     this.pausedClock = false;
     this.foxSwaps = 0;
@@ -668,7 +680,7 @@ export class PokerGame implements IPokerGame {
       action = { kind: ctx.legal.canCheck ? 'check' : 'fold' };
     }
     // Bluff stat: facing the human's bluff, a player who would have called or raised sometimes loses his nerve
-    if (this.bluffStat > 0 && this.humanBluffing && ctx.lastAggressor === 'player' && !ctx.legal.canCheck && action.kind !== 'fold' && this.o.rng() < this.bluffStat) {
+    if (this.bluffNow() > 0 && this.humanBluffing && ctx.lastAggressor === 'player' && !ctx.legal.canCheck && action.kind !== 'fold' && this.o.rng() < this.bluffNow()) {
       action = { kind: 'fold' };
     }
     this.act(seat, action, ctx.legal.isOpeningBet);
@@ -780,6 +792,7 @@ export class PokerGame implements IPokerGame {
       this.meter.decayContributions();
     } else this.tiltOnHandResult(res);
     this.swaggerOnHandResult(res);
+    this.streakOnHandResult(res);
     this.phase = 'showdown';
     this.message = this.resultMessage(res.winners, res.showdown, res.uncontested);
     if (!res.uncontested) this.events.dealer('Showdown');
@@ -1146,6 +1159,7 @@ export class PokerGame implements IPokerGame {
       skipping: this.skipping(),
       read: this.readState(),
       swagger: this.swagger,
+      hotStreak: this.streakStep > 0 ? { count: this.streak, bluff: this.bluffPercent(), overkill: Math.round(this.overkillNow() * 100) } : null,
       paused: this.paused,
       tournament: tstate,
     };
@@ -1221,6 +1235,46 @@ export class PokerGame implements IPokerGame {
     if (!res.uncontested && mine && !won && this.humanAggressive) {
       const cat = categoryOf(evaluate([...mine.hole, ...eng.board]));
       if (cat <= 1) this.changeSwagger(-SWAGGER_CAUGHT, 'Caught bluffing');
+    }
+  }
+
+  /** The Bluff stat right now, 0..1: what he sat down with plus the streak, capped. */
+  private bluffNow(): number {
+    return Math.min(this.bluffCap, this.bluffStat + this.streak * this.streakStep);
+  }
+
+  private bluffPercent(): number {
+    return Math.round(this.bluffNow() * 1000) / 10;
+  }
+
+  /** Overkill: what the Bluff above the cap pays right now, as a share of the winnings (0..1). */
+  private overkillNow(): number {
+    const over = this.bluffStat + this.streak * this.streakStep - this.bluffCap;
+    return over > 1e-9 ? Math.min(1, over * this.overkillStep) : 0;
+  }
+
+  /**
+   * Hot Streak at the end of a hand: a bluff everybody folded to adds one (and Overkill pays for the Bluff above the cap he bluffed
+   * with), losing a showdown with the weak hand he bluffed with ends it, unless Cold Blooded saves it.
+   */
+  private streakOnHandResult(res: HandResults): void {
+    const eng = this.engine;
+    if (this.streakStep <= 0 || !this.humanBluffing || !eng || !eng.has('player')) return;
+    const won = res.winners.find(w => w.seat === 'player')?.won ?? 0;
+    if (res.uncontested && won > 0) {
+      const share = this.overkillNow();
+      this.streak++;
+      this.events.hotStreak?.(this.streak, this.bluffPercent(), 'up');
+      // only what the others put in counts, not his own bet coming back; the house pays, nobody loses chips
+      const chips = Math.ceil((won - eng.seatView('player').total) * share - 1e-9);
+      if (chips > 0) {
+        this.stacks['player'] += chips;
+        this.events.overkill?.(chips);
+      }
+    } else if (this.streak > 0 && won <= 0 && res.showdown.some(r => r.seat === 'player') && this.handStrength('player') === 'weak') {
+      const saved = this.coldBlooded > 0 && this.o.rng() < this.coldBlooded;
+      if (!saved) this.streak = 0;
+      this.events.hotStreak?.(this.streak, this.bluffPercent(), saved ? 'saved' : 'caught');
     }
   }
 

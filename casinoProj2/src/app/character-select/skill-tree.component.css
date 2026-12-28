@@ -416,7 +416,8 @@
   transition: filter 0.2s ease, opacity 0.2s ease;
 }
 
-.tier.locked {
+/* the slot that shows its tooltip is not dimmed: the filter would also dim the tooltip and trap it behind the next tree */
+.tier.locked .slot:not(:has(.tip)) {
   filter: grayscale(1) brightness(0.55);
 }
 

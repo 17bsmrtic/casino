@@ -114,7 +114,7 @@
                 {{ line.text }}
               </span>
               @if (line.cards; as cs) {
-                <span class="mini" [attr.aria-label]="'Cards: ' + cs[0].rank + cs[0].suit + ' ' + cs[1].rank + cs[1].suit">
+                <span class="mini" [attr.aria-label]="cardsLabel(cs)">
                   @for (c of cs; track $index) {
                     <span class="pcard tiny" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></span>
                   }
@@ -123,27 +123,15 @@
             </li>
           }
         </ul>
-        @if (tournament()) {
-          <label class="ff" [class.on]="fastForward()" title="When you fold, skip straight to your next hand">
-            <input type="checkbox" role="switch" [checked]="fastForward()" (change)="setFastForward($any($event.target).checked)" />
-            <span class="ff-track" aria-hidden="true"><span class="ff-knob"></span></span>
-            <span class="ff-label">Skip hands I fold</span>
-          </label>
-          <label class="ff" [class.on]="instantAi()" title="The other players act straight away, with no thinking pause">
-            <input type="checkbox" role="switch" [checked]="instantAi()" (change)="setInstantAi($any($event.target).checked)" />
-            <span class="ff-track" aria-hidden="true"><span class="ff-knob"></span></span>
-            <span class="ff-label">Instant AI turns</span>
-          </label>
-          @if (skipping()) {
-            <p class="ff-active" role="status">Fast-forwarding<span aria-hidden="true"> &#9193;</span></p>
-          }
+        @if (tournament() && skipping()) {
+          <p class="ff-active" role="status">Fast-forwarding<span aria-hidden="true"> &#9193;</span></p>
         }
       </aside>
     </div>
 
     <section class="player-hud" aria-label="Your hand">
       <div class="status-row">
-        <div class="hole" aria-label="Your cards">
+        <div class="hole" [class.in-hand]="cardsInHand()" aria-label="Your cards">
           @for (c of holeCards(); track c.rank + c.suit) {
             <div class="pcard big" [class.red]="c.red"><span class="rank">{{ c.rank }}</span><span class="suit">{{ c.suit }}</span></div>
           }
@@ -182,6 +170,21 @@
               </div>
             }
           </div>
+        }
+        @if (hotStreak(); as hot) {
+          @if (hot.count > 0) {
+            @for (n of [hot.count]; track n) {
+              <div class="streak" [attr.aria-label]="'Hot Streak: ' + n + ' in a row, Bluff +' + hot.bluff + '%'">
+                <svg viewBox="0 0 32 32" aria-hidden="true"><path [attr.d]="flamePath" /></svg>
+                <span>x{{ n }}</span>
+                @if (hot.overkill > 0) {
+                  <small class="over" [title]="'Bluff is maxed out at +' + hot.bluff + '%. Bonus chips on your next bluff that works'">Overkill +{{ hot.overkill }}%</small>
+                } @else {
+                  <small>Bluff +{{ hot.bluff }}%</small>
+                }
+              </div>
+            }
+          }
         }
         @if (swagger() !== null) {
           @let sw = swagger() ?? 0;
@@ -301,7 +304,19 @@
           </div>
         } @else if (optionsOpen()) {
           <h3 class="pause-sub">Options</h3>
-          <p class="pause-text">Settings are coming soon.</p>
+          <section class="opt-group" aria-labelledby="opt-opponents">
+            <h4 id="opt-opponents">Opponent Settings</h4>
+            <label class="ff" [class.on]="fastForward()">
+              <span class="ff-label"><b>Skip hands I fold</b><small>When you fold, skip straight to your next hand</small></span>
+              <input type="checkbox" role="switch" [checked]="fastForward()" (change)="setFastForward($any($event.target).checked)" />
+              <span class="ff-track" aria-hidden="true"><span class="ff-knob"></span></span>
+            </label>
+            <label class="ff" [class.on]="instantAi()">
+              <span class="ff-label"><b>Instant AI turns</b><small>Opponents act right away, with no thinking pause</small></span>
+              <input type="checkbox" role="switch" [checked]="instantAi()" (change)="setInstantAi($any($event.target).checked)" />
+              <span class="ff-track" aria-hidden="true"><span class="ff-knob"></span></span>
+            </label>
+          </section>
           <div class="pause-buttons">
             <button type="button" class="pbtn" (click)="optionsOpen.set(false)">Back</button>
           </div>
@@ -325,7 +340,7 @@
   }
 
   @if (statsOpen()) {
-    <div class="pause"><app-stats-panel [stats]="stats()" (closed)="statsOpen.set(false)" /></div>
+    <div class="pause"><app-stats-panel [stats]="shownStats()" (closed)="statsOpen.set(false)" /></div>
   }
 
   @if (skillTreeOpen()) {

@@ -8,6 +8,7 @@ import { TiltCharacter } from './poker/tilt-character';
 import { ALLAN_SEAT_Y, AllanCharacter } from './poker/allan-character';
 import { TourneyClock } from './poker/tourney-clock';
 import { VipLounge } from './vip-lounge/vip-lounge';
+import { PlayerHands } from './poker/player-hands';
 import { createArmRig } from './poker/poker-arms';
 import type { ArmRig } from './poker/poker-arms';
 import { createPokerGame } from './poker/poker-factory';
@@ -53,6 +54,8 @@ export interface FloorCallbacks {
 export interface PokerUiCallbacks extends PokerEvents {
   /** True once the camera has settled into the chair (show the entry dialog); false when the player has left the seat. */
   seated(on: boolean): void;
+  /** The player's cards can be seen in his own 3D hand (true): the HUD does not have to show them as well. */
+  cardsInHand?(on: boolean): void;
 }
 
 export type FloorTarget = 'blackjack' | 'fruit' | 'poker';
@@ -223,6 +226,9 @@ export class CasinoFloorScene {
 
   // poker
   private pokerView?: PokerTableView;
+  /** The player's own arms at the poker table. */
+  private hands?: PlayerHands;
+  private cardsSeen = false;
   /** The tournament clock on the poker room's back wall. */
   private pokerClock?: TourneyClock;
   /** Busted AIs whose exit (DeathSystem.bust) has been started in this tournament. */
@@ -355,6 +361,7 @@ export class CasinoFloorScene {
     this.baseFov = width / height < 1 ? 80 : 70;
     this.camera.fov = this.baseFov * this.zoom;
     this.camera.updateProjectionMatrix();
+    this.hands?.setView(width, height, this.baseFov * POKER_ZOOM);
   }
 
   /** True when the player is standing at a table or station they can use. */
@@ -460,6 +467,11 @@ export class CasinoFloorScene {
     this.game?.setInstantAi(on);
   }
 
+  /** The player's own hands are there and hold his cards. */
+  pokerHasHands(): boolean {
+    return this.hands?.ready === true;
+  }
+
   /** What a tournament costs (the caller takes it out of the wallet before pokerSitDown()). */
   pokerEntryFee(): number {
     return this.game?.entryFee ?? ENTRY_FEE;
@@ -470,7 +482,7 @@ export class CasinoFloorScene {
    * the chair and the game is 'away' (first time, after quitting) or 'finished' (play again): everything on the table (characters,
    * chairs, chips, cards, clock) is restored first. Returns false, and the caller must refund, when the game refused.
    */
-  pokerSitDown(armor = false, avoidance = false, xray = false, hustler = false, smoothBluff = false, bluff = 0): boolean {
+  pokerSitDown(armor = false, avoidance = false, xray = false, hustler = false, skills: { smoothBluff?: boolean; bluff?: number; hotStreak?: number; coldBlooded?: number; overkill?: number; bluffCap?: number } = {}): boolean {
     const game = this.game;
     if (!game || !this.seated || this.humanDying) return false;
     const phase = game.getSnapshot().phase;
@@ -478,7 +490,7 @@ export class CasinoFloorScene {
     this.resetTable();
     try {
       // the Hustler brings his action skill Read and his Swagger
-      game.sitDown({ armor, avoidance, xray, read: hustler, swagger: hustler, smoothBluff, bluff });
+      game.sitDown({ armor, avoidance, xray, read: hustler, swagger: hustler, ...skills });
     } catch (error) {
       console.error('The poker game refused to start the tournament', error);
       return false;
@@ -601,6 +613,12 @@ export class CasinoFloorScene {
       },
       smoothBluff: () => {
         if (live()) ui?.smoothBluff?.();
+      },
+      hotStreak: (count, bluff, how) => {
+        if (live()) ui?.hotStreak?.(count, bluff, how);
+      },
+      overkill: (chips) => {
+        if (live()) ui?.overkill?.(chips);
       },
       dealer: (text) => {
         if (!live()) return;
@@ -1136,7 +1154,13 @@ export class CasinoFloorScene {
     this.stepDeathFx();
     this.stepDealer(dt);
     this.stepProps();
-    this.pokerView?.update(tableDt);
+    // his own hands keep their pace while a folded hand is fast-forwarded: you want to see the cards fly
+    this.pokerView?.update(tableDt, this.skipping ? dt * 1.4 : dt);
+    const seen = this.seated && this.pokerView?.cardsSeen(this.camera) === true;
+    if (seen !== this.cardsSeen) {
+      this.cardsSeen = seen;
+      this.cb.poker?.cardsInHand?.(seen);
+    }
     this.pokerClock?.update(dt);
     this.stepVip(dt);
     this.renderer.render(this.scene, this.camera);
@@ -2650,6 +2674,7 @@ export class CasinoFloorScene {
 
     // the live game: cards, chips, button, glow and speech bubbles (idle decoration until the player sits down)
     this.pokerView = new PokerTableView(table, { A, B, TOP }, this.renderer.capabilities.getMaxAnisotropy());
+    this.buildHands(TOP, B);
     // the Tilt Monster in chair 1, left of the pug (no model = an empty chair; the game works without him visually)
     this.buildTilt(table);
     // death animations: the characters (registered by their build functions), their chairs, and the human's chair
@@ -2773,6 +2798,35 @@ export class CasinoFloorScene {
       undefined,
       () => {
         /* no Allan if the model can't be loaded: an empty chair, the game goes on */
+      },
+    );
+  }
+
+  /** The player's own arms and hands, seen from the chair (public/assets/hands.glb). No model = the cards stay on the table. */
+  private buildHands(TOP: number, B: number): void {
+    const view = this.pokerView;
+    if (!view) return;
+    const hands = new PlayerHands({
+      top: TOP,
+      a: PK_A,
+      b: PK_B,
+      eye: new THREE.Vector3(0, POKER_EYE_Y, B + 0.55 + POKER_EYE_BACK),
+      pitch: POKER_PITCH,
+      cards: view.playerCardSpot(new THREE.Vector3()),
+      cardScale: view.tableCardScale,
+    });
+    this.hands = hands;
+    const size = this.renderer.getSize(new THREE.Vector2());
+    hands.setView(size.x, size.y, this.baseFov * POKER_ZOOM);
+    new GLTFLoader().load(
+      'assets/hands.glb',
+      (gltf) => {
+        if (this.disposed) return;
+        if (hands.attach(gltf.scene)) view.attachHands(hands);
+      },
+      undefined,
+      () => {
+        /* no hands if the model can't be loaded: the cards lie on the table and the HUD shows them */
       },
     );
   }

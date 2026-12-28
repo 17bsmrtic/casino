@@ -453,20 +453,50 @@ button.btn {
   border-left-color: #6fd08c;
 }
 
-/* "skip hands I fold" / "instant AI turns" switches under the hand history */
+/* a titled group of settings in the pause menu's Options */
+.opt-group {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1.1rem;
+  text-align: left;
+}
+
+.opt-group h4 {
+  margin: 0 0 0.1rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid rgba(210, 169, 79, 0.4);
+  font-size: 0.8rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--brass);
+}
+
+/* an on/off switch: "skip hands I fold", "instant AI turns" */
 .ff {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.3rem;
-  padding: 0.3rem 0.55rem;
-  border-radius: 0.35rem;
-  background: rgba(18, 7, 9, 0.72);
-  font-size: 0.78rem;
+  justify-content: space-between;
+  gap: 0.9rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 9px;
+  background: rgba(250, 246, 236, 0.06);
+  font-size: 0.95rem;
   color: rgba(250, 246, 236, 0.85);
   cursor: pointer;
   pointer-events: auto;
   user-select: none;
+}
+
+.ff-label {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.ff-label small {
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: rgba(250, 246, 236, 0.6);
 }
 
 .ff input {
@@ -1123,6 +1153,54 @@ button.btn {
   border-radius: 8px;
 }
 
+/* Hot Streak: bluffs in a row */
+.streak {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.6rem;
+  background: rgba(18, 7, 9, 0.75);
+  border: 1px solid rgba(255, 106, 43, 0.6);
+  border-radius: 8px;
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #ffb347;
+  transform-origin: left center;
+  animation: streak-in 0.45s ease-out;
+}
+
+.streak svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: #ff6a2b;
+}
+
+.streak small {
+  margin-left: 0.2rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: rgba(250, 246, 236, 0.85);
+}
+
+.streak .over {
+  color: #ff8a5c;
+}
+
+@keyframes streak-in {
+  from {
+    transform: scale(1.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streak {
+    animation: none;
+  }
+}
+
 .sw-label {
   font-size: 0.72rem;
   font-weight: 700;
@@ -1311,6 +1389,17 @@ button.btn {
   display: contents;
 }
 
+/* narrower than that: the row above the buttons wraps instead of pushing them off the screen */
+@media (max-width: 899px) {
+  .player-hud {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .status-row {
+    flex-wrap: wrap;
+  }
+}
+
 @media (min-width: 900px) and (min-height: 561px) {
   .player-hud {
     grid-template-columns: minmax(0, 1fr) minmax(0, 37rem) minmax(0, 1fr);
@@ -1321,6 +1410,16 @@ button.btn {
 
   .status-row {
     display: contents;
+  }
+
+  /* the cards are in his own 3D hand, right there: the flat copies stay for screen readers only */
+  .hole {
+    transition: opacity 0.2s ease;
+  }
+
+  .hole.in-hand {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .hole {

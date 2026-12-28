@@ -15,6 +15,7 @@ import {
 } from './poker/poker-types';
 import { ChipCarry, ChipPile, ChipSet } from './poker/poker-chips';
 import type { ArmRig } from './poker/poker-arms';
+import type { PlayerHands } from './poker/player-hands';
 import { ALLAN_SPOTS } from './poker/allan-character';
 import type { SeatShow, ShowTiming } from './poker/allan-character';
 
@@ -40,6 +41,8 @@ const CARD_W = 0.063;
 const CARD_H = 0.088;
 /** Tones the printed colours down for the strong lamp over the table (linear r, g, b). */
 const CARD_TINT = new THREE.Color(0.36, 0.335, 0.3);
+/** The same cards held up in front of the player's eyes: the lamp hardly reaches their faces there, so they get lighter ink and paper. */
+const HELD_TINT = new THREE.Color(0.66, 0.62, 0.56);
 const SCALE_BOARD = 1.93;
 const SCALE_HOLE = 1.42;
 const BOARD_SPACING = 0.155;
@@ -104,6 +107,8 @@ const IK_REST: Partial<Record<SeatId, [number, number, number]>> = { pug: [-0.2,
 const REACH = { reach: 0.55, grab: 0.25, push: 0.55, rel: 0.15, back: 0.6 };
 /** How far each character bends forward to reach (the tilt monster is a bulky brute with long arms and leans a little less). */
 const BEND_SCALE: Readonly<Record<SeatId, number>> = { pug: 1, tilt: 0.7, fox: 1, allan: 1, fish: 1, player: 0 };
+/** The player's right hand (see PlayerHands) is quicker: nobody wants to wait for his own bet. */
+const MY_HAND = { reach: 0.24, grab: 0.1, push: 0.42, rel: 0.1, back: 0.4 };
 const NO_ARM = { reach: 0.04, grab: 0.1, push: 0.45, rel: 0.05, back: 0 };
 
 interface Frame {
@@ -457,6 +462,8 @@ export class PokerTableView {
   private readonly carry = {} as Record<SeatId, ChipCarry>;
   private readonly frame = {} as Record<SeatId, Frame>;
   private readonly arms: Partial<Record<SeatId, ArmRig>> = {};
+  /** The player's own hands: they hold his cards and push his chips (null = no model: the cards stay on the table). */
+  private hands: PlayerHands | null = null;
   /** Characters that play some gestures themselves (All-In Allan: his all-in, fold and check). */
   private readonly shows: Partial<Record<SeatId, SeatShow>> = {};
   /** Seats whose piles are hopping because somebody slammed the table (reset to the table top when it is over). */
@@ -470,6 +477,14 @@ export class PokerTableView {
   private steal: Steal | null = null;
   /** Hands are being shown (showdown, all-in run-out): only then do the human's cards lie face up on the table. */
   private handsShown = false;
+  /** > 0: seconds until the player tosses the cards of a hand he won without showing them. */
+  private softFold = 0;
+  /** The faces of the two cards in the player's hand (see HELD_TINT). */
+  private readonly heldMats: THREE.MeshLambertMaterial[] = [];
+  /** This hand ended without a showdown (with hands: the winner's cards stay hidden). */
+  private unshown = false;
+  /** He folded while the Fox was stealing one of his cards: they are thrown as soon as the Fox is done. */
+  private foldLater = false;
   private readonly stealPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Shot dead: no cards, no chips in play, no bubbles, never reaches for chips again until the table is reset. */
   private readonly dead: Record<SeatId, boolean> = { pug: false, tilt: false, fox: false, allan: false, fish: false, player: false };
@@ -726,7 +741,8 @@ export class PokerTableView {
   /* ---------------------------------------------------------------------- */
 
   /** Call every frame with the frame time in seconds. */
-  update(dt: number): void {
+  /** `handsDt`: the clock of the player's own hands (they are not fast-forwarded with the rest of a folded hand). */
+  update(dt: number, handsDt = dt): void {
     this.prepareFaces();
     this.time += dt;
     for (let i = 0; i < this.allSlots.length; i++) this.allSlots[i].step(dt);
@@ -754,6 +770,7 @@ export class PokerTableView {
     if (this.gestures.size > 0) this.stepGestures(dt);
     if (this.flights.length > 0) this.stepFlights(dt);
     if (this.steal) this.stepSteal(dt);
+    this.stepHands(handsDt);
     this.stepDead(dt);
   }
 
@@ -784,6 +801,7 @@ export class PokerTableView {
   onShot(shooter: SeatId, victim: SeatId): void {
     this.cancelSeat(shooter);
     this.cancelSeat(victim);
+    if (victim === 'player') this.hands?.drop();
     this.dead[victim] = true;
     this.out[victim] = true;
     this.looted[victim] = false;
@@ -809,6 +827,7 @@ export class PokerTableView {
     this.finishChips(seat);
     if (this.gestures.get(seat)?.show) this.endBounce();
     this.gestures.delete(seat);
+    if (seat === 'player') this.hands?.setRight(this.tmpA, 0);
     this.shows[seat]?.cancel(true);
     this.poseRest(seat);
   }
@@ -917,7 +936,7 @@ export class PokerTableView {
     const bi = Math.max(0, SEAT_ORDER.indexOf(s.button));
     // the human's own cards lie face down like everybody's; they are turned up only when hands are shown (showdown / all-in run-out)
     // (sticky until the next hand: once shown they stay shown)
-    if (s.phase === 'showdown' || s.seats.some((o) => o.seat !== 'player' && o.hole !== null)) this.handsShown = true;
+    if ((s.phase === 'showdown' && !this.unshown) || s.seats.some((o) => o.seat !== 'player' && o.hole !== null)) this.handsShown = true;
     let order = 0;
     for (let j = 1; j <= n; j++) {
       const seat = SEAT_ORDER[(bi + j) % n];
@@ -970,8 +989,99 @@ export class PokerTableView {
     if (seat !== 'player') this.bubbles[seat].show(timing?.line ?? text, timing?.line ? 2.8 : 2.5);
     if (this.idle) return;
     if (record.amount > 0) this.startChips(seat, Math.floor(record.amount), timing);
-    else if (record.kind === 'check' && (show || this.arms[seat])) this.startGesture(seat, 'check', show);
+    else if (seat === 'player' && this.hands?.ready) {
+      if (record.kind === 'check') this.hands.knockTable();
+      else if (record.kind === 'fold') this.foldMine();
+    } else if (record.kind === 'check' && (show || this.arms[seat])) this.startGesture(seat, 'check', show);
     else if (record.kind === 'fold' && (show || this.arms[seat])) this.startGesture(seat, 'fold', show);
+  }
+
+  /** The player's own hands (their group belongs to the table). */
+  attachHands(hands: PlayerHands): void {
+    this.hands = hands;
+    hands.bind(this.hole.player[0].group, this.hole.player[1].group);
+    this.root.add(hands.group);
+  }
+
+  /** Middle of the spot where the player's cards lie. */
+  playerCardSpot(out: THREE.Vector3): THREE.Vector3 {
+    return out.set(this.layout.player.cardX, this.TOP, this.layout.player.cardZ);
+  }
+
+  readonly tableCardScale = SCALE_HOLE;
+
+  /** The player throws his cards away (`soft`: he won without showing them), wherever they are right now. */
+  private foldMine(soft = false): void {
+    const hands = this.hands;
+    const slots = this.hole.player;
+    if (!hands || !slots[0].shown || slots[0].hideWhenDone) return;
+    if (this.steal) {
+      // the Fox still has his paw on them: as soon as he is done
+      this.foldLater = true;
+      return;
+    }
+    this.foldLater = false;
+    for (const slot of slots) {
+      slot.cancelPeek();
+      slot.t = 1;
+      slot.delay = 0;
+    }
+    hands.throwCards(soft);
+  }
+
+  /** What the player's hands should be doing with his cards. */
+  private stepHands(dt: number): void {
+    const hands = this.hands;
+    if (!hands) return;
+    const [a, b] = this.hole.player;
+    const has = a.shown && b.shown && !a.hideWhenDone && !this.dead.player && !this.idle;
+    const wish = !has || this.foldLater ? (hands.owns ? 'table' : 'none') : this.steal ? 'table' : this.handsShown ? 'show' : 'hold';
+    if (this.softFold > 0 && (this.softFold -= dt) <= 0) this.foldMine(true);
+    if (this.foldLater && !this.steal) this.foldMine();
+    const owned = hands.owns;
+    hands.setPresent(!this.idle && !this.dead.player && !this.out.player);
+    hands.update(dt, wish, !a.busy && !b.busy);
+    if (owned && !hands.owns && !hands.thrown) {
+      // laid down: the slots know again how their cards lie
+      const up = hands.faceUpOnTable;
+      const l = this.layout.player;
+      this.hole.player.forEach((slot, c) => {
+        slot.faceUp = up;
+        slot.tFlip = up ? 0 : Math.PI;
+        // the hands were shown while he was still putting them down the other way: turn them over
+        if (up !== this.handsShown && !this.steal && !this.dead.player) {
+          this.put(slot, slot.card, this.handsShown, l.cardX + (c === 0 ? -0.051 : 0.051), this.TOP + 0.007, l.cardZ, c === 0 ? 0.1 : -0.1, SCALE_HOLE, true, c * 0.1, false, 0.5, false);
+        }
+      });
+    }
+    // the faces: bright while they are held up, like every other card once they are on the table
+    for (let c = 0; c < 2; c++) {
+      const slot = c === 0 ? a : b;
+      if (!slot.shown || slot.card < 0) continue;
+      const face = this.faceMaterial(slot.card);
+      const glow = hands.glow(c);
+      if (glow <= 0) {
+        if (slot.front.material === this.heldMats[c]) slot.front.material = face;
+        continue;
+      }
+      const held = (this.heldMats[c] ??= this.own(new THREE.MeshLambertMaterial({ color: HELD_TINT, alphaTest: 0.5 })));
+      if (held.map !== face.map) {
+        const fresh = held.map === null;
+        held.map = face.map;
+        if (fresh) held.needsUpdate = true;
+      }
+      held.color.lerpColors(CARD_TINT, HELD_TINT, glow);
+      slot.front.material = held;
+    }
+  }
+
+  /** The player can see his own two cards on the 3D table (in his hand, face up, or thrown away): the HUD copy is not needed. */
+  cardsSeen(camera: THREE.Camera): boolean {
+    const hands = this.hands;
+    if (!hands || this.idle) return false;
+    const [a, b] = this.hole.player;
+    if (hands.ready && a.shown && b.shown && a.faceUp && b.faceUp && !hands.owns) return true;
+    return hands.cardsSeen(camera);
   }
 
   /** A character that plays its own gestures (see SeatShow); null removes it. */
@@ -1039,7 +1149,7 @@ export class PokerTableView {
     const pSlot = ps[st.pSlot];
     const fSlot = this.hole.fox[st.fSlot];
     // the cards must have landed before he goes for them
-    if (st.t < 0 && (pSlot.busy || fSlot.busy)) return;
+    if (st.t < 0 && (pSlot.busy || fSlot.busy || this.hands?.owns)) return;
     st.t += dt;
     const t = st.t;
     if (t < 0) return;
@@ -1150,6 +1260,11 @@ export class PokerTableView {
 
   onHandComplete(winners: Array<{ seat: SeatId; won: number }>, showdown: ShowdownResult[]): void {
     if (this.idle) return;
+    // he won without a showdown: the cards go back to the middle, unseen
+    if (showdown.length === 0 && this.hands?.ready) {
+      this.softFold = 0.8;
+      this.unshown = true;
+    } else if (showdown.length > 0) this.handsShown = true;
     this.settle = { winners: winners.filter((w) => w.won > 0).map((w) => ({ seat: w.seat, won: Math.floor(w.won) })), uncontested: showdown.length === 0 };
     for (const sd of showdown) this.revealSeat(sd.seat, sd.hole);
     this.glow.visible = false;
@@ -1231,6 +1346,7 @@ export class PokerTableView {
 
   dispose(): void {
     this.table.remove(this.root);
+    this.hands?.dispose();
     for (const rig of Object.values(this.arms)) rig?.dispose();
     for (const d of this.toDispose) d.dispose();
     for (const m of this.faceMats) {
@@ -1284,6 +1400,10 @@ export class PokerTableView {
 
   private clearCards(): void {
     this.endSteal();
+    this.hands?.reset();
+    this.softFold = 0;
+    this.unshown = false;
+    this.foldLater = false;
     for (let i = 0; i < this.allSlots.length; i++) {
       const slot = this.allSlots[i];
       slot.shown = false;
@@ -1386,6 +1506,21 @@ export class PokerTableView {
     if (st.dead || st.out) return 0; // a dead or eliminated seat is dealt nothing (what lies there vanishes when the death is over / he leaves)
     if (this.steal && (seat === 'player' || seat === 'fox')) return 1; // the Fox's steal moves these cards itself
     const present = !st.folded && (st.inHand || st.hole !== null);
+    const hands = seat === 'player' ? this.hands : null;
+    if (hands && (hands.owns || hands.thrown)) {
+      // the cards are in his hand (or lie in the middle where he threw them): only their faces can change here
+      if (!present) {
+        if (!hands.thrown) this.foldMine();
+        return 0;
+      }
+      if (st.hole) {
+        for (let c = 0; c < 2; c++) {
+          slots[c].card = st.hole[c];
+          slots[c].front.material = this.faceMaterial(st.hole[c]);
+        }
+      }
+      return 1;
+    }
     if (!present) {
       if (st.folded && slots[0].shown && !slots[0].hideWhenDone && this.gestures.get(seat)?.kind !== 'fold') this.muck(seat);
       return 0;
@@ -1412,6 +1547,7 @@ export class PokerTableView {
     for (let c = 0; c < 2; c++) {
       const slot = slots[c];
       if (!slot.shown || slot.hideWhenDone) continue;
+      if (seat === 'player' && this.hands?.owns) continue; // he lays them down himself (handsShown)
       if (slot.card === hole[c] && slot.faceUp) continue;
       this.put(
         slot,
@@ -1432,6 +1568,10 @@ export class PokerTableView {
   }
 
   private muck(seat: SeatId): void {
+    if (seat === 'player' && this.hands?.ready && !this.handsShown) {
+      this.foldMine();
+      return;
+    }
     const slots = this.hole[seat];
     for (let c = 0; c < 2; c++) {
       const slot = slots[c];
@@ -1758,6 +1898,7 @@ export class PokerTableView {
       if (this.stepGesture(g, dt)) {
         this.gestures.delete(g.seat);
         this.poseRest(g.seat);
+        if (g.seat === 'player') this.hands?.setRight(this.tmpA, 0);
       }
     }
   }
@@ -1848,7 +1989,8 @@ export class PokerTableView {
     if (g.show) return this.stepShow(g, g.show);
     const seat = g.seat;
     const rig = this.arms[seat];
-    const T = rig ? REACH : NO_ARM;
+    const mine = seat === 'player' && this.hands?.ready ? this.hands : null;
+    const T = rig ? REACH : mine ? MY_HAND : NO_ARM;
     const target = this.tmpB;
     const hand = this.tmpC;
     let weight = 1;
@@ -1955,6 +2097,7 @@ export class PokerTableView {
       }
     }
 
+    mine?.setRight(target, weight);
     if (rig) {
       // the hand travels from its resting place to the goal (never through the table), and the arm is always posed by IK
       // for the seats whose resting arm is on the rail

@@ -41,10 +41,11 @@ import { TournamentDialogKind, TournamentDialogsComponent } from './poker/tourna
 import { LoadingService } from '../shared/loading.service';
 import { InventoryComponent } from './inventory.component';
 import { GAMBLERS, loadSelectedGambler } from '../character-select/characters';
-import { hasSkill, skillStats } from '../character-select/skill-trees';
+import { SKILL_ICONS } from '../character-select/skill-icons';
+import { hasSkill, skillBonus, skillStats } from '../character-select/skill-trees';
 import { SkillTreeComponent } from '../character-select/skill-tree.component';
 import { AVOIDANCE, BODY_ARMOR, ItemDef, XRAY_GLASSES } from './items';
-import { blankStats } from './stats';
+import { STAT_CAP, blankStats } from './stats';
 import { StatsPanelComponent } from './stats-panel.component';
 import { TournamentHudComponent } from './poker/tournament-hud.component';
 import { ordinal } from './poker/tournament-util';
@@ -185,6 +186,11 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   /** The Stats sheet, and the player's stats: +0% each, raised by skills. */
   protected readonly statsOpen = signal(false);
   protected readonly stats = signal(blankStats());
+  /** What the Stats sheet shows: at the table, Bluff includes the running Hot Streak. */
+  protected readonly shownStats = computed(() => {
+    const streak = this.pokerStage() === 'play' ? this.snap()?.hotStreak : null;
+    return streak ? { ...this.stats(), bluff: streak.bluff } : this.stats();
+  });
   protected readonly quitConfirm = signal(false);
 
   /* ---- Read and Swagger ---- */
@@ -202,6 +208,11 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
   });
   protected readonly readTargets = computed(() => (this.read()?.targets ?? []).map((seat) => ({ seat, name: SEAT_NAME[seat] })));
   protected readonly swagger = computed(() => this.snap()?.swagger ?? null);
+  /** Bluffs in a row (Hot Streak skill), null without the skill. */
+  /** The player's cards are visible in his own 3D hand: the HUD copy is hidden. */
+  protected readonly cardsInHand = signal(false);
+  protected readonly hotStreak = computed(() => this.snap()?.hotStreak ?? null);
+  protected readonly flamePath = SKILL_ICONS.flame;
   /** "+10" / "-15" floating over the Swagger meter for a moment. */
   protected readonly swaggerPop = signal<{ text: string; up: boolean; id: number } | null>(null);
   private swaggerPopTimer: ReturnType<typeof setTimeout> | null = null;
@@ -376,6 +387,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
             }),
           poker: {
             seated: (on) => this.zone.run(() => this.onSeated(on)),
+            cardsInHand: (on) => this.zone.run(() => this.cardsInHand.set(on)),
             snapshot: (s) => this.zone.run(() => this.onSnapshot(s)),
             action: (seat, record, text) => this.zone.run(() => this.onAction(seat, record, text)),
             dealer: () => undefined,
@@ -405,7 +417,7 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
                   this.swapHoldTimer = setTimeout(() => {
                     this.swapHoldTimer = null;
                     this.zone.run(() => this.swapHold.set(null));
-                  }, 1250);
+                  }, this.scene?.pokerHasHands() ? 2100 : 1250); // (his own hand puts the cards down for the Fox first)
                 }
                 const t = faceOf(taken);
                 const g = faceOf(given);
@@ -414,6 +426,19 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
             playerKilled: () => this.zone.run(() => this.onPlayerKilled()),
             swagger: (level, delta, reason) => this.zone.run(() => this.onSwagger(level, delta, reason)),
             smoothBluff: () => this.zone.run(() => this.pushLog('result', 'You', 'Smooth Bluff: the Tilt Monster stays calm')),
+            hotStreak: (count, bluff, how) =>
+              this.zone.run(() =>
+                this.pushLog(
+                  'result',
+                  'You',
+                  how === 'up'
+                    ? `Hot Streak x${count}: Bluff is now +${bluff}%`
+                    : how === 'saved'
+                      ? `Caught, but Cold Blooded saves your x${count} streak!`
+                      : `Caught! Hot Streak over, Bluff back to +${bluff}%`,
+                ),
+              ),
+            overkill: (chips) => this.zone.run(() => this.pushLog('result', 'You', `Overkill! +${chips} bonus chip${chips === 1 ? '' : 's'}`)),
           },
         });
         this.scene.setChips(this.wallet.bankroll());
@@ -550,8 +575,15 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
       const xray = this.ownedItems().some((i) => i?.id === XRAY_GLASSES.id);
       // skills are read when he sits down: the tree can't be changed at the table
       this.stats.set(skillStats(this.gambler.id));
-      const smoothBluff = hasSkill(this.gambler.id, 'smooth-bluff');
-      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray, this.isHustler, smoothBluff, this.stats().bluff));
+      const skills = {
+        smoothBluff: hasSkill(this.gambler.id, 'smooth-bluff'),
+        hotStreak: skillBonus(this.gambler.id, 'hot-streak'),
+        coldBlooded: skillBonus(this.gambler.id, 'cold-blooded'),
+        overkill: skillBonus(this.gambler.id, 'overkill'),
+        bluff: this.stats().bluff,
+        bluffCap: STAT_CAP,
+      };
+      ok = this.zone.runOutsideAngular(() => scene.pokerSitDown(armor, avoidance, xray, this.isHustler, skills));
     } catch (error) {
       console.error('The tournament could not start', error);
     }
@@ -853,6 +885,11 @@ export class CasinoFloorComponent implements AfterViewInit, OnDestroy {
     this.leaveConfirm.set(false);
     this.result.set(r);
     this.pokerStage.set('finished');
+  }
+
+  /** "Cards: K\u2663 3\u2665" for screen readers (one card when the Fox swapped it). */
+  protected cardsLabel(cards: CardFace[]): string {
+    return `Card${cards.length === 1 ? '' : 's'}: ${cards.map((c) => c.rank + c.suit).join(' ')}`;
   }
 
   private pushLog(kind: LogLine['kind'], who: string, text: string, cards?: CardFace[]): void {

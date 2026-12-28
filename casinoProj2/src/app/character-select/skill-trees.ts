@@ -2,7 +2,7 @@
  * Skill trees, Borderlands 2 style: three trees per character, six tiers each. Tier N opens once 5 x (N - 1)
  * points are spent in the tiers above it in the same tree; the last tier holds the one-point capstone.
  * Mostly a planner for now: of the skills, only Scary Bluff (through the Bluff stat, see
- * skillStats) and Smooth Bluff (see hasSkill) are used by the poker game so far.
+ * skillStats), Smooth Bluff (see hasSkill) and Hot Streak, Cold Blooded, Overkill (see skillBonus) are used by the poker game so far.
  */
 
 import { PlayerStats, StatId, blankStats, capStats } from '../casino-floor/stats';
@@ -10,7 +10,7 @@ import { PlayerStats, StatId, blankStats, capStats } from '../casino-floor/stats
 export type SkillIcon =
   | 'eye' | 'stare' | 'mouth' | 'shield' | 'crown' | 'coin' | 'mask' | 'flame' | 'chart' | 'star'
   | 'hand' | 'target' | 'ace' | 'deck' | 'sleeve' | 'spark' | 'swap' | 'stack' | 'smoke' | 'river'
-  | 'bubble' | 'needle' | 'cash' | 'heart' | 'chain' | 'gun' | 'badge' | 'puppet' | 'whisper' | 'handshake' | 'wink' | 'skull';
+  | 'bubble' | 'needle' | 'cash' | 'heart' | 'chain' | 'gun' | 'badge' | 'puppet' | 'whisper' | 'handshake' | 'wink' | 'skull' | 'snow';
 
 export interface Skill {
   id: string;
@@ -79,12 +79,12 @@ export const HUSTLER_SKILLS: CharacterSkills = {
         { id: 'scary-bluff', name: 'Scary Bluff', tier: 1, col: 2, maxRank: 5, icon: 'skull', stat: 'bluff', text: '+{v} Bluff. The higher your Bluff stat, the more often opponents fold when you bluff.', perRank: 2, unit: '%', flavor: 'Go on. Call it.' },
         { id: 'smooth-bluff', name: 'Smooth Bluff', tier: 2, col: 0, maxRank: 1, icon: 'wink', text: 'Bluffing the Tilt Monster doesn\u2019t fill his bar. A bluff is any bet or raise with a weak hand.', flavor: 'Who, me?' },
         { id: 'trash-talk', name: 'Trash Talk', tier: 2, col: 2, maxRank: 5, icon: 'mouth', text: 'Spend 20 Swagger to get in an opponent\u2019s head: {v} chance they fold to your next bet, no matter what they hold.', perRank: 12, unit: '%', flavor: 'You sure about that?' },
-        { id: 'stare-down', name: 'Stare Down', tier: 3, col: 1, maxRank: 3, icon: 'stare', text: 'Active, once per table: lock eyes with one opponent in a quick timing duel (your timing window is {v} wider). Win and they fold or give away their hand strength. Lose and you blink first: the whole table calls you this hand.', perRank: 25, unit: '%', flavor: 'First one to blink loses.' },
+        { id: 'hot-streak', name: 'Hot Streak', tier: 3, col: 1, maxRank: 3, icon: 'flame', text: 'Every bluff that works adds +{v} Bluff, and it keeps adding up until you get caught.', perRank: 3, unit: '%', flavor: 'Can\u2019t stop now.' },
         { id: 'fear-tax', name: 'Fear Tax', tier: 4, col: 0, maxRank: 5, icon: 'coin', text: 'When someone folds to your raise, take an extra {v} of the pot straight out of their stack. Cha-ching.', perRank: 4, unit: '%' },
-        { id: 'double-down', name: 'Double Down Bluff', tier: 4, col: 1, maxRank: 1, icon: 'flame', text: 'Got called? Raise again. If they fold now, you win double. If they call, you lose everything you put in.', flavor: 'In for a penny.' },
+        { id: 'double-down', name: 'Double Down Bluff', tier: 4, col: 1, maxRank: 1, icon: 'chart', text: 'Got called? Raise again. If they fold now, you win double. If they call, you lose everything you put in.', flavor: 'In for a penny.' },
         { id: 'thick-skin', name: 'Thick Skin', tier: 4, col: 2, maxRank: 5, icon: 'shield', text: 'Getting caught bluffing drains {v} less Swagger and angers the Tilt Monster less.', perRank: 10, unit: '%' },
-        { id: 'rattled', name: 'Rattled', tier: 5, col: 0, maxRank: 5, icon: 'needle', text: 'Every bluff that works raises that opponent\u2019s tilt by {v}. Tilted players make bad calls, and the Tilt Monster notices them.', perRank: 4, unit: '%' },
-        { id: 'smoke-mirrors', name: 'Smoke and Mirrors', tier: 5, col: 2, maxRank: 5, icon: 'smoke', text: 'Anything that peeks at your cards (the Fox, X-Ray Glasses) sees a fake hand {v} of the time.', perRank: 15, unit: '%' },
+        { id: 'cold-blooded', name: 'Cold Blooded', tier: 5, col: 0, maxRank: 5, icon: 'snow', text: 'When you get caught bluffing, {v} chance that your Hot Streak survives.', perRank: 10, unit: '%', flavor: 'Not even a blink.' },
+        { id: 'overkill', name: 'Overkill', tier: 5, col: 2, maxRank: 5, icon: 'star', text: 'Hot Streak can push your Bluff past its cap. Every 1% over it pays {v} extra chips on your next bluff that works, up to double.', perRank: 1, unit: '%', flavor: 'Was that necessary? Yes.' },
         { id: 'the-legend', name: 'The Legend', tier: 6, col: 1, maxRank: 1, icon: 'crown', capstone: true, text: 'At full Swagger, become The Legend: for three hands everyone believes you hold the nuts. The AIs panic and fold to anything, Little Fish might faint, and the Tilt Monster won\u2019t dare raise you. Then your Swagger empties.', flavor: 'They\u2019ll be talking about this one for years.' },
       ],
     },
@@ -220,6 +220,13 @@ export function loadAllocation(id: string): Allocation {
 export function hasSkill(id: string, skillId: string): boolean {
   const skills = SKILL_TREES[id];
   return skills !== undefined && (sanitize(skills, loadAllocation(id))[skillId] ?? 0) > 0;
+}
+
+/** What the skill gives at the rank this character has in it: rank x perRank, 0 when not learned. */
+export function skillBonus(id: string, skillId: string): number {
+  const skills = SKILL_TREES[id];
+  const skill = skills?.trees.flatMap((t) => t.skills).find((s) => s.id === skillId);
+  return skill ? (sanitize(skills, loadAllocation(id))[skillId] ?? 0) * (skill.perRank ?? 0) : 0;
 }
 
 /** The stats this character's skill points add up to (capped). */
